@@ -15,6 +15,7 @@ import { z } from "zod";
 import {
   CurrentUser,
 } from "../../../common/decorators/current-user.decorator.js";
+import { ConsoleAccess, Roles } from "../../../common/decorators/roles.decorator.js";
 import { AppError } from "../../../common/errors/app-error.js";
 import {
   AuthGuard,
@@ -204,6 +205,20 @@ export class SettingsController {
       requireUser(user).userId,
       params.id,
       body.code,
+    );
+  }
+
+  @Post("admin/account-deletions/:id/reactivate")
+  @HttpCode(200)
+  @Roles("admin")
+  @ConsoleAccess("users:manage")
+  adminReactivateAccount(
+    @CurrentUser() actor: AuthenticatedUser | undefined,
+    @Param(zodPipe(idParamSchema)) params: z.infer<typeof idParamSchema>,
+  ) {
+    return this.settings.adminReactivateAccount(
+      params.id,
+      requireUser(actor).userId,
     );
   }
 

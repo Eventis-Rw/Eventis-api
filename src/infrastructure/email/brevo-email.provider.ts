@@ -8,8 +8,9 @@ import type { EmailProvider, SendEmailInput } from "./email-provider.js";
 
 @Injectable()
 export class BrevoEmailProvider implements EmailProvider {
-  /** Brevo must answer within this window or the request fails fast. */
-  private static readonly REQUEST_TIMEOUT_MS = 10_000;
+  /** Brevo must answer within this window or the request fails fast. Kept well under the
+   * client's request timeout even across a retried attempt (see EmailService.sendWithRetry). */
+  private static readonly REQUEST_TIMEOUT_MS = 8_000;
   private static readonly ENDPOINT = "https://api.brevo.com/v3/smtp/email";
 
   private readonly logger = new Logger(BrevoEmailProvider.name);

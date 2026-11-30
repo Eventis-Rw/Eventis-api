@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 
 import { Injectable } from "@nestjs/common";
 
+import { Clock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
 import {
   normalizeRwandaPhone,
   PhoneNormalizationError,
 } from "../domain/phone.js";
+import type { User } from "../domain/user.js";
 import { UserRepository } from "../infrastructure/identity.repository.js";
 import { TokenService } from "../infrastructure/token.service.js";
 import {
@@ -21,6 +23,7 @@ export class LoginService {
   constructor(
     private readonly users: UserRepository,
     private readonly tokens: TokenService,
+    private readonly clock: Clock,
   ) {}
 
   async execute(input: {
@@ -37,10 +40,9 @@ export class LoginService {
       throw error;
     }
 
-    const user = await this.users.findByPhone(phone);
+    let user = await this.users.findByPhone(phone);
     if (
       !user ||
-      user.status !== "ACTIVE" ||
       user.role === "ADMIN" ||
       !user.pinHash ||
       !this.tokens.pinMatches(input.pin, user.pinHash)
@@ -48,6 +50,22 @@ export class LoginService {
       throw AppError.unauthenticated(
         "Unable to sign in with these credentials",
       );
+    }
+    if (user.status !== "ACTIVE") {
+      const recovered =
+        user.status === "PENDING_DELETION" &&
+        (await this.users.reactivateIfRecoverable(user.id, this.clock.now()));
+      if (!recovered) {
+        throw AppError.unauthenticated(
+          "Unable to sign in with these credentials",
+        );
+      }
+      user = {
+        ...user,
+        status: "ACTIVE",
+        deletionRequestedAt: null,
+        scheduledPurgeAt: null,
+      } satisfies User;
     }
 
     const refresh = this.tokens.issueRefreshToken();

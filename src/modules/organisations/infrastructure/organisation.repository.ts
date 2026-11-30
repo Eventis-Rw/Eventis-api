@@ -571,6 +571,14 @@ export class OrganisationRepository {
           "Only pending subscriptions can be activated.",
         );
       }
+      // Activating a new plan supersedes any other plan the same organiser is
+      // already on (switch/upgrade/downgrade), rather than leaving both
+      // ACTIVE. No proration: remaining time or posts on the old plan are
+      // forfeited, same as a manual cancellation.
+      await tx.organiserSubscription.updateMany({
+        where: { userId: existing.userId, status: "ACTIVE", id: { not: input.id } },
+        data: { status: "CANCELLED" },
+      });
       if (existing.paymentId) {
         await tx.paymentIntent.updateMany({
           where: { id: existing.paymentId, status: { not: "SUCCEEDED" } },
@@ -618,6 +626,13 @@ export class OrganisationRepository {
       startsAt.getTime() + input.plan.durationDays * 24 * 60 * 60 * 1000,
     );
     const activate = async (tx: Prisma.TransactionClient) => {
+      // Buying a plan while already subscribed is a switch/upgrade, not a
+      // second concurrent plan: supersede whatever was ACTIVE before. No
+      // proration, matching cancelSubscription's own forfeit-on-cancel rule.
+      await tx.organiserSubscription.updateMany({
+        where: { userId: input.userId, status: "ACTIVE" },
+        data: { status: "CANCELLED" },
+      });
       const row = await tx.organiserSubscription.create({
         data: {
           userId: input.userId,
@@ -650,6 +665,17 @@ export class OrganisationRepository {
   async cancelSubscription(id: string): Promise<OrganiserSubscription> {
     return this.prisma.organiserSubscription.update({
       where: { id },
+      data: { status: "CANCELLED" },
+    });
+  }
+
+  /** Called when permanently deleting an account: cancels any still-active organiser plan. */
+  async cancelAllSubscriptionsForUser(
+    userId: string,
+    transaction: Prisma.TransactionClient = this.prisma,
+  ): Promise<void> {
+    await transaction.organiserSubscription.updateMany({
+      where: { userId, status: "ACTIVE" },
       data: { status: "CANCELLED" },
     });
   }

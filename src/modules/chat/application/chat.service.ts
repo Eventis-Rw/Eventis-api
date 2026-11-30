@@ -87,6 +87,34 @@ export class ChatService {
     this.realtime.emitToUsers(peers, "chat:avatar:updated", {});
   }
 
+  /**
+   * Called once when a brand-new user finishes registering: tells everyone
+   * who already has that phone number saved as a contact, in real time
+   * (socket) for whoever's online and via a queued push/in-app notification
+   * (Notification row -> push_deliveries trigger) for everyone else.
+   */
+  async notifyContactsOfNewUser(newUserId: string): Promise<void> {
+    const [profile] = await this.users.byIds([newUserId]);
+    if (!profile) return;
+    const name = profile.displayName || profile.firstName || "Someone";
+    const ownerIds = await this.chat.notifyAliasOwnersOfNewUser({
+      phone: profile.phone,
+      newUserId,
+      title: `${name} joined Eventis!`,
+      body: `${name} is now on Eventis. Say hello!`,
+      data: { type: "contact_joined", contactId: newUserId },
+    });
+    if (ownerIds.length) {
+      this.realtime.emitToUsers(ownerIds, "chat:contact:joined", {
+        userId: newUserId,
+        firstName: profile.firstName,
+        lastName: profile.lastName,
+        displayName: profile.displayName,
+        avatarUrl: profile.avatarUrl,
+      });
+    }
+  }
+
   attachRealtimeServer(server: Server): void {
     this.realtime.attach(server);
   }
@@ -178,7 +206,7 @@ export class ChatService {
     );
     const query = input.query.trim().replace(/^@+/, "");
     if (query.length === 1) {
-      throw AppError.validation({ query: ["Search with at least 2 username characters"] });
+      throw AppError.validation({ query: ["Search with at least 2 characters"] });
     }
     return this.users.searchByUsername({ ...input, query, viewerId: userId });
   }
@@ -217,9 +245,9 @@ export class ChatService {
         userIds: ["Direct conversations require exactly one user ID"],
       });
     }
-    if (type === "GROUP" && requested.length < 2) {
+    if (type === "GROUP" && requested.length < 1) {
       throw AppError.validation({
-        userIds: ["Group conversations require at least two other users"],
+        userIds: ["Group conversations require at least one other member"],
       });
     }
     const profiles = await this.users.byIds(requested);
@@ -422,12 +450,16 @@ export class ChatService {
     if (profiles.length !== requested.length) {
       throw AppError.validation({ userIds: ["One or more users are unavailable"] });
     }
-    for (const memberId of requested) {
-      const existing = conversation.participants.find((p) => p.userId === memberId);
-      if (existing?.status === "BANNED") continue;
-      if (existing) this.assertParticipantTransition(existing.status, "ACTIVE");
-      await this.chat.upsertParticipant({ conversationId, userId: memberId, status: "ACTIVE" });
-    }
+    // Each member is an independent row; upsert them concurrently instead of
+    // one DB round-trip per member in sequence.
+    await Promise.all(
+      requested.map(async (memberId) => {
+        const existing = conversation.participants.find((p) => p.userId === memberId);
+        if (existing?.status === "BANNED") return;
+        if (existing) this.assertParticipantTransition(existing.status, "ACTIVE");
+        await this.chat.upsertParticipant({ conversationId, userId: memberId, status: "ACTIVE" });
+      }),
+    );
     return this.presentConversation((await this.chat.findConversationById(conversationId))!);
   }
 
@@ -1441,15 +1473,24 @@ export class ChatService {
         "Calls are currently supported only in direct conversations",
       );
     }
+    const recipientIds = conversation.participants
+      .filter((p) => p.userId !== userId)
+      .map((p) => p.userId);
+    // A pre-existing direct conversation can outlive the other person's
+    // account (deactivated or permanently deleted); don't let it ring them.
+    const activeRecipients = await this.users.byIds(recipientIds);
+    if (activeRecipients.length < recipientIds.length) {
+      throw AppError.conflict(
+        ERROR_CODES.VALIDATION_FAILED,
+        "This person's account is no longer available.",
+      );
+    }
     const call = await this.chat.createCall({
       conversationId,
       callerId: userId,
       type,
       status: "RINGING",
     });
-    const recipientIds = conversation.participants
-      .filter((p) => p.userId !== userId)
-      .map((p) => p.userId);
     this.realtime.emitToUsers(
       recipientIds,
       "chat:call:incoming",

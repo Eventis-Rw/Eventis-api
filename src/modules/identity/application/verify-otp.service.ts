@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { ERROR_CODES } from "@eventis/contracts";
 import { Injectable } from "@nestjs/common";
+import { Subject } from "rxjs";
 
 import { Clock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
@@ -30,6 +31,9 @@ import {
 
 @Injectable()
 export class VerifyOtpService {
+  private readonly registrations = new Subject<{ userId: string }>();
+  readonly userRegistered = this.registrations.asObservable();
+
   constructor(
     private readonly otps: OtpRepository,
     private readonly users: UserRepository,
@@ -112,9 +116,7 @@ export class VerifyOtpService {
     const refresh = this.tokens.issueRefreshToken();
     const familyId = randomUUID();
 
-    let result: {
-      user: Awaited<ReturnType<UserRepository["completeSignIn"]>>["user"];
-    };
+    let result: Awaited<ReturnType<UserRepository["completeSignIn"]>>;
     try {
       result = await this.users.completeSignIn({
         otpId: otp.id,
@@ -154,6 +156,8 @@ export class VerifyOtpService {
       }
       throw error;
     }
+
+    if (result.isNewUser) this.registrations.next({ userId: result.user.id });
 
     const access = await this.tokens.issueAccessToken({
       sub: result.user.id,

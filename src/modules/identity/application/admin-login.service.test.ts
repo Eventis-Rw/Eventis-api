@@ -160,6 +160,6 @@ describe("admin password storage", () => {
 it("does not authenticate admin identities through the public phone/PIN endpoint", async () => {
   const tokens = new TokenService(env, new FixedClock(now));
   const users = { findByPhone: () => Promise.resolve({ role: "ADMIN", status: "ACTIVE", pinHash: tokens.hashPin("12345") }) };
-  const service = new LoginService(users as never, tokens);
+  const service = new LoginService(users as never, tokens, new FixedClock(now));
   await assert.rejects(service.execute({ phone: "+250788123456", pin: "12345" }), /Unable to sign in/);
 });

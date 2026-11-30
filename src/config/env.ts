@@ -87,6 +87,8 @@ const envSchema = z
     GOOGLE_AUTH_CLIENT_IDS: optionalString,
     APPLE_AUTH_CLIENT_IDS: optionalString,
     AUTH_EMAIL_FROM: optionalString,
+    /** Base URL of the admin console; used to build the public "request to reopen my account" link sent by email. */
+    ADMIN_CONSOLE_URL: optionalUrl,
 
     /** `fake` for local/tests (logs instead of sending); `brevo` for real email via Brevo. */
     EMAIL_PROVIDER: z.enum(["fake", "brevo", "disabled"]).default("fake"),

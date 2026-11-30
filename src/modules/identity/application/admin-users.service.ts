@@ -15,6 +15,32 @@ export class AdminUsersService {
     return this.users.list();
   }
 
+  async listAccountDeletions() {
+    const [users, events] = await Promise.all([
+      this.users.list(),
+      this.users.listDeletionAuditEvents(100),
+    ]);
+    const pending = users
+      .filter((user) => user.status === "PENDING_DELETION")
+      .sort((a, b) => (a.scheduledPurgeAt?.getTime() ?? 0) - (b.scheduledPurgeAt?.getTime() ?? 0))
+      .map((user) => ({
+        id: user.id,
+        username: user.username,
+        displayName: user.displayName,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        email: user.email,
+        phone: user.phone,
+        deletionRequestedAt: user.deletionRequestedAt?.toISOString() ?? null,
+        scheduledPurgeAt: user.scheduledPurgeAt?.toISOString() ?? null,
+        reactivationRequestedAt: user.reactivationRequestedAt?.toISOString() ?? null,
+      }));
+    return {
+      pending,
+      events: events.map((event) => ({ ...event, createdAt: event.createdAt.toISOString() })),
+    };
+  }
+
   async updateStatus(
     id: string,
     actorUserId: string,

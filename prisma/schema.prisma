@@ -91,6 +91,8 @@ model Category {
 enum UserStatus {
   ACTIVE
   INACTIVE
+  /** Self-requested deletion, within its 30-day recovery window. See User.scheduledPurgeAt. */
+  PENDING_DELETION
 
   @@map("user_status")
 }
@@ -175,6 +177,12 @@ model User {
   activeOrganisationId    String?           @map("active_organisation_id") @db.Uuid
   lastSeenAt              DateTime?         @map("last_seen_at") @db.Timestamptz(6)
   deletedAt               DateTime?         @map("deleted_at") @db.Timestamptz(6)
+  /** Set when the user requests deletion; cleared if they recover within the window. */
+  deletionRequestedAt     DateTime?         @map("deletion_requested_at") @db.Timestamptz(6)
+  /** The exact permanent-purge target; the worker purges once this has passed. */
+  scheduledPurgeAt        DateTime?         @map("scheduled_purge_at") @db.Timestamptz(6)
+  /** Set when the account holder submits the public "request to reopen" form from the deletion email. */
+  reactivationRequestedAt DateTime?         @map("reactivation_requested_at") @db.Timestamptz(6)
   profileVisibility       ProfileVisibility @default(PUBLIC) @map("profile_visibility")
   status                  UserStatus        @default(ACTIVE)
   createdAt               DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -246,6 +254,7 @@ model User {
 
   @@index([lastSeenAt], map: "users_last_seen_idx")
   @@index([consoleRoleId], map: "users_console_role_idx")
+  @@index([status, scheduledPurgeAt], map: "users_pending_deletion_idx")
   @@map("users")
 }
 
@@ -1831,6 +1840,7 @@ model ContactAlias {
 
   @@id([ownerId, phone], map: "contact_aliases_pkey")
   @@index([ownerId, firstName], map: "contact_aliases_owner_name_idx")
+  @@index([phone], map: "contact_aliases_phone_idx")
   @@map("contact_aliases")
 }
 

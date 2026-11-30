@@ -27,6 +27,12 @@ export class AdminUsersController {
     return { items: users.map(toProfileResponse) };
   }
 
+  @ConsoleAccess("users:read")
+  @Get("account-deletions")
+  async accountDeletions() {
+    return this.users.listAccountDeletions();
+  }
+
   @ConsoleAccess("users:manage")
   @Post(":id/suspend")
   async suspend(

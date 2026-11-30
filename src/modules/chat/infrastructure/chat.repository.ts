@@ -641,6 +641,46 @@ export class ChatRepository {
     );
   }
 
+  /**
+   * Called once a phone number becomes a real registered user: points every
+   * owner's existing ContactAlias row for that phone at the new account and
+   * queues one deduped "X joined Eventis" notification per owner (dedupeKey
+   * is unique per (ownerId, newUserId), so re-processing is a no-op). Returns
+   * the ownerIds so the caller can also push a live "contact:joined" event.
+   */
+  async notifyAliasOwnersOfNewUser(input: {
+    phone: string;
+    newUserId: string;
+    title: string;
+    body: string;
+    data: Prisma.InputJsonValue;
+  }): Promise<string[]> {
+    return this.prisma.$transaction(async (tx) => {
+      const aliases = await tx.contactAlias.findMany({
+        where: { phone: input.phone, ownerId: { not: input.newUserId } },
+        select: { ownerId: true },
+      });
+      if (!aliases.length) return [];
+      await tx.contactAlias.updateMany({
+        where: { phone: input.phone },
+        data: { contactUserId: input.newUserId },
+      });
+      await tx.notification.createMany({
+        data: aliases.map((alias) => ({
+          userId: alias.ownerId,
+          category: "ACTIVITY" as const,
+          type: "CONTACT_JOINED",
+          title: input.title,
+          body: input.body,
+          data: input.data,
+          dedupeKey: `contact-joined:${input.newUserId}`,
+        })),
+        skipDuplicates: true,
+      });
+      return aliases.map((alias) => alias.ownerId);
+    });
+  }
+
   async listContactAliases(ownerId: string) {
     return this.prisma.contactAlias.findMany({
       where: { ownerId },

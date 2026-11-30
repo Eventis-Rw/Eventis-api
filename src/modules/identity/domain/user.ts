@@ -1,4 +1,4 @@
-export type UserStatus = "ACTIVE" | "INACTIVE";
+export type UserStatus = "ACTIVE" | "INACTIVE" | "PENDING_DELETION";
 export type UserRole = "CUSTOMER" | "ADMIN";
 export type AccountType = "POSTER" | "CUSTOMER" | "LOVE";
 export type LoveProfileType = "PRIVATE" | "PUBLIC";
@@ -32,6 +32,9 @@ export interface User {
   readonly profileVisibility: ProfileVisibility;
   readonly lastSeenAt: Date | null;
   readonly deletedAt: Date | null;
+  readonly deletionRequestedAt: Date | null;
+  readonly scheduledPurgeAt: Date | null;
+  readonly reactivationRequestedAt: Date | null;
   readonly status: UserStatus;
   readonly createdAt: Date;
   readonly updatedAt: Date;

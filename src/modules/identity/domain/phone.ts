@@ -18,3 +18,12 @@ export function normalizeRwandaPhone(raw: string): string {
   }
   return `+250${match[2]}`;
 }
+
+/** Same as {@link normalizeRwandaPhone}, but `null` for anything that isn't one instead of throwing. */
+export function tryNormalizeRwandaPhone(raw: string): string | null {
+  try {
+    return normalizeRwandaPhone(raw);
+  } catch {
+    return null;
+  }
+}

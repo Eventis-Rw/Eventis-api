@@ -129,6 +129,46 @@ export class TokenService {
     }
   }
 
+  /**
+   * A single-purpose, stateless link token for the public "request to reopen my
+   * account" form. Scoped with a distinct audience/claim so it can never be
+   * mistaken for a real access token, and naturally stops working once the
+   * 30-day recovery window (its expiry) has passed.
+   */
+  async issueReactivationToken(userId: string, expiresAt: Date): Promise<string> {
+    const now = this.clock.now();
+    return new SignJWT({ purpose: "account_reactivation" })
+      .setProtectedHeader({ alg: "HS256" })
+      .setSubject(userId)
+      .setIssuedAt(Math.floor(now.getTime() / 1000))
+      .setExpirationTime(Math.floor(expiresAt.getTime() / 1000))
+      .setIssuer("eventis-api")
+      .setAudience("eventis-reactivation")
+      .sign(this.accessSecret);
+  }
+
+  async verifyReactivationToken(token: string): Promise<string> {
+    try {
+      const { payload } = await jwtVerify(token, this.accessSecret, {
+        issuer: "eventis-api",
+        audience: "eventis-reactivation",
+      });
+      if (
+        typeof payload.sub !== "string" ||
+        !payload.sub ||
+        payload.purpose !== "account_reactivation"
+      ) {
+        throw AppError.validation({ token: ["This link is invalid."] });
+      }
+      return payload.sub;
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw AppError.validation({
+        token: ["This link is invalid or has expired."],
+      });
+    }
+  }
+
   issueRefreshToken(): IssuedRefreshToken {
     const token = generateRefreshToken();
     const now = this.clock.now();

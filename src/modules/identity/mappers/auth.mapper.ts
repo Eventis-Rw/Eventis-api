@@ -52,6 +52,9 @@ export function toProfileResponse(user: User) {
     profileVisibility: user.profileVisibility,
     role: user.role,
     status: user.status,
+    deletionRequestedAt: user.deletionRequestedAt?.toISOString() ?? null,
+    scheduledPurgeAt: user.scheduledPurgeAt?.toISOString() ?? null,
+    reactivationRequestedAt: user.reactivationRequestedAt?.toISOString() ?? null,
     createdAt: user.createdAt.toISOString(),
     updatedAt: user.updatedAt.toISOString(),
   };

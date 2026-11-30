@@ -51,7 +51,8 @@ const pageSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 const userSearchSchema = z.object({
-  query: z.string().trim().max(33).optional().default(""),
+  // 255 to allow a full email address (the longest field this endpoint can match on).
+  query: z.string().trim().max(255).optional().default(""),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });

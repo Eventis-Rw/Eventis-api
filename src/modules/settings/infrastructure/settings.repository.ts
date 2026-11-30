@@ -29,6 +29,11 @@ export class SettingsRepository {
         phoneVerifiedAt: true,
         deletedAt: true,
         email: true,
+        firstName: true,
+        status: true,
+        deletionRequestedAt: true,
+        scheduledPurgeAt: true,
+        reactivationRequestedAt: true,
       },
     });
   }
@@ -300,25 +305,164 @@ export class SettingsRepository {
     });
   }
 
-  async deleteAccount(userId: string, id: string, now: Date): Promise<void> {
+  /**
+   * Immediately deactivates the account (hidden from discovery/search, can't
+   * log in normally, every session revoked) and schedules its permanent purge
+   * 30 days out. Reversible until then: nothing identifying (phone, email,
+   * username, profile data) is touched yet — see AccountPurgeService for the
+   * irreversible step.
+   */
+  async scheduleAccountDeletion(
+    userId: string,
+    challengeId: string,
+    now: Date,
+    scheduledPurgeAt: Date,
+  ): Promise<void> {
     await this.prisma.$transaction([
       this.prisma.accountDeletionChallenge.update({
-        where: { id },
+        where: { id: challengeId },
         data: { verifiedAt: now },
       }),
       this.prisma.user.update({
         where: { id: userId },
         data: {
-          deletedAt: now,
-          status: "INACTIVE",
-          username: null,
+          status: "PENDING_DELETION",
+          deletionRequestedAt: now,
+          scheduledPurgeAt,
           activeOrganisationId: null,
-          phone: `deleted:${userId.replaceAll("-", "").slice(0, 16)}`,
-          email: null,
         },
       }),
       this.prisma.refreshSession.deleteMany({ where: { userId } }),
       this.prisma.pushToken.deleteMany({ where: { userId } }),
+      this.prisma.auditLog.create({
+        data: {
+          actorId: userId,
+          actorRole: "user",
+          action: "account.deletion.requested",
+          subjectType: "user",
+          subjectId: userId,
+          changes: { scheduledPurgeAt: scheduledPurgeAt.toISOString() },
+        },
+      }),
+    ]);
+  }
+
+  /** The public "request to reopen my account" form submitting its one request. */
+  async recordReactivationRequest(
+    userId: string,
+    now: Date,
+    message: string | undefined,
+  ): Promise<void> {
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: { reactivationRequestedAt: now },
+      }),
+      this.prisma.auditLog.create({
+        data: {
+          actorId: userId,
+          actorRole: "user",
+          action: "account.deletion.reactivation_requested",
+          subjectType: "user",
+          subjectId: userId,
+          changes: message ? { message } : {},
+        },
+      }),
+    ]);
+  }
+
+  /** An admin approving a "request to reopen my account" submission directly, without the user signing back in. */
+  async adminReactivateAccount(
+    userId: string,
+    adminId: string,
+    now: Date,
+  ): Promise<boolean> {
+    const result = await this.prisma.user.updateMany({
+      where: { id: userId, status: "PENDING_DELETION" },
+      data: {
+        status: "ACTIVE",
+        deletionRequestedAt: null,
+        scheduledPurgeAt: null,
+        reactivationRequestedAt: null,
+      },
+    });
+    if (result.count === 0) return false;
+    await this.prisma.auditLog.create({
+      data: {
+        actorId: adminId,
+        actorRole: "admin",
+        action: "account.deletion.cancelled",
+        subjectType: "user",
+        subjectId: userId,
+        changes: { reason: "admin_approved_reactivation_request" },
+        createdAt: now,
+      },
+    });
+    return true;
+  }
+
+  /** Accounts whose 30-day recovery window has elapsed and are still awaiting purge. */
+  async findDuePendingDeletions(
+    now: Date,
+    limit: number,
+  ): Promise<{ id: string; avatarUrl: string | null }[]> {
+    return this.prisma.user.findMany({
+      where: {
+        status: "PENDING_DELETION",
+        scheduledPurgeAt: { lte: now },
+        deletedAt: null,
+      },
+      select: { id: true, avatarUrl: true },
+      take: limit,
+    });
+  }
+
+  /**
+   * The irreversible step: scrubs every piece of personal data a
+   * PENDING_DELETION account still carries. Re-running this for an already
+   * purged account (deletedAt already set) is a safe no-op since the
+   * caller's query only ever selects deletedAt: null rows.
+   */
+  async purgeAccount(userId: string, now: Date): Promise<void> {
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          deletedAt: now,
+          status: "INACTIVE",
+          deletionRequestedAt: null,
+          scheduledPurgeAt: null,
+          username: null,
+          email: null,
+          phone: `deleted:${userId.replaceAll("-", "").slice(0, 16)}`,
+          firstName: null,
+          lastName: null,
+          displayName: null,
+          avatarUrl: null,
+          bio: null,
+          location: null,
+          dateOfBirth: null,
+          gender: null,
+          interestedIn: null,
+          organizationName: null,
+          organizationDescription: null,
+          activeOrganisationId: null,
+          pinHash: null,
+        },
+      }),
+      this.prisma.externalIdentity.deleteMany({ where: { userId } }),
+      this.prisma.refreshSession.deleteMany({ where: { userId } }),
+      this.prisma.pushToken.deleteMany({ where: { userId } }),
+      this.prisma.auditLog.create({
+        data: {
+          actorId: null,
+          actorRole: "system",
+          action: "account.deletion.completed",
+          subjectType: "user",
+          subjectId: userId,
+          changes: { reason: "30_day_window_elapsed" },
+        },
+      }),
     ]);
   }
 }

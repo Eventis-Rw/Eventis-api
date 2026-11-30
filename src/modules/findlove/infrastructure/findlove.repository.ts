@@ -82,6 +82,18 @@ export class FindLoveRepository {
     });
   }
 
+  /** Called when permanently deleting an account: ends any still-active FindLove membership. */
+  async revokeActiveSubscriptions(
+    userId: string,
+    now: Date,
+    transaction: Prisma.TransactionClient = this.prisma,
+  ): Promise<void> {
+    await transaction.serviceSubscription.updateMany({
+      where: { userId, service: "FINDLOVE", revokedAt: null, expiresAt: { gt: now } },
+      data: { revokedAt: now },
+    });
+  }
+
   async getLatestAgeVerification(
     userId: string,
   ): Promise<AgeVerification | null> {
