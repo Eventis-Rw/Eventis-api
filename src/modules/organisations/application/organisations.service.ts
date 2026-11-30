@@ -1,4 +1,3 @@
-import { ERROR_CODES } from "@eventis/contracts";
 import { Injectable } from "@nestjs/common";
 import type {
   BusinessVerificationStatus,
@@ -45,6 +44,11 @@ export class OrganisationsService {
     private readonly cipher: SensitiveDataCipher,
     private readonly clock: Clock,
   ) {}
+
+  /** Called when permanently deleting an account. */
+  async cancelAllSubscriptionsForUser(userId: string): Promise<void> {
+    await this.organisations.cancelAllSubscriptionsForUser(userId);
+  }
 
   async create(ownerId: string, input: OrganisationInput) {
     const organisation = await this.organisations.create({
@@ -431,13 +435,9 @@ export class OrganisationsService {
         planId: ["Free plans are activated by an administrator"],
       });
     }
-    const existing = await this.organisations.listSubscriptions(userId);
-    if (existing.some((row) => row.status === "ACTIVE")) {
-      throw AppError.conflict(
-        ERROR_CODES.VALIDATION_FAILED,
-        "You already have an active organiser plan",
-      );
-    }
+    // Buying a plan while already subscribed is allowed: it's a switch, and
+    // activating this one later will supersede the current ACTIVE plan (see
+    // OrganisationRepository.activateSubscription/activateFromManualPayment).
     const result = await this.organisations.createSubscription({
       userId,
       planId: plan.id,

@@ -1,7 +1,7 @@
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 
 import { ERROR_CODES } from "@eventis/contracts";
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 import type {
   DeletionChannel,
   NotificationCategory,
@@ -11,6 +11,7 @@ import type {
 
 import { Clock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
+import { ENV, type Env } from "../../../config/env.js";
 import { EmailService } from "../../../infrastructure/email/email.service.js";
 import {
   normalizeRwandaPhone,
@@ -19,7 +20,10 @@ import {
   TokenService,
   type SmsProvider,
 } from "../../identity/index.js";
-import { buildAccountDeletionCodeEmail } from "../emails/deletion-email.js";
+import {
+  buildAccountDeletionCodeEmail,
+  buildAccountDeletionScheduledEmail,
+} from "../emails/deletion-email.js";
 import { SettingsRepository } from "../infrastructure/settings.repository.js";
 import {
   toNotificationPreferenceResponse,
@@ -30,6 +34,7 @@ import {
 const CODE_TTL_MS = 10 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_ATTEMPTS = 5;
+export const ACCOUNT_DELETION_RECOVERY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface PreferenceInput {
   preferredLocation?: string | null | undefined;
@@ -41,12 +46,15 @@ export interface PreferenceInput {
 
 @Injectable()
 export class SettingsService {
+  private readonly logger = new Logger(SettingsService.name);
+
   constructor(
     private readonly repository: SettingsRepository,
     private readonly tokens: TokenService,
     @Inject(SMS_PROVIDER) private readonly sms: SmsProvider,
     private readonly emails: EmailService,
     private readonly clock: Clock,
+    @Inject(ENV) private readonly env: Env,
   ) {}
 
   async getPreferences(userId: string) {
@@ -267,6 +275,12 @@ export class SettingsService {
   ) {
     const user = await this.repository.getUser(userId);
     if (!user || user.deletedAt) throw AppError.notFound("That account");
+    if (user.status === "PENDING_DELETION") {
+      throw AppError.conflict(
+        ERROR_CODES.VALIDATION_FAILED,
+        "Account deletion is already scheduled",
+      );
+    }
     if (channel === "SMS" && !user.phone) {
       throw AppError.validation({ channel: ["Verify a phone number first, or use email verification"] });
     }
@@ -355,13 +369,71 @@ export class SettingsService {
         422,
       );
     }
-    await this.repository.deleteAccount(userId, row.id, now);
-    return { deleted: true };
+    const scheduledPurgeAt = new Date(
+      now.getTime() + ACCOUNT_DELETION_RECOVERY_WINDOW_MS,
+    );
+    await this.repository.scheduleAccountDeletion(
+      userId,
+      row.id,
+      now,
+      scheduledPurgeAt,
+    );
+    void this.sendDeletionScheduledEmail(userId, scheduledPurgeAt);
+    return { deleted: true, scheduledPurgeAt: scheduledPurgeAt.toISOString() };
+  }
+
+  async adminReactivateAccount(userId: string, adminId: string) {
+    const reactivated = await this.repository.adminReactivateAccount(
+      userId,
+      adminId,
+      this.clock.now(),
+    );
+    if (!reactivated) {
+      throw AppError.notFound("An account pending deletion with this id");
+    }
+    return { reactivated: true };
   }
 
   async getAccountDeletionStatus(userId: string) {
     const user = await this.repository.getUser(userId);
-    return { deleted: Boolean(user?.deletedAt) };
+    if (!user) return { status: "deleted" as const };
+    if (user.status === "PENDING_DELETION") {
+      return {
+        status: "pending_deletion" as const,
+        deletionRequestedAt: user.deletionRequestedAt?.toISOString() ?? null,
+        scheduledPurgeAt: user.scheduledPurgeAt?.toISOString() ?? null,
+      };
+    }
+    return { status: user.deletedAt ? ("deleted" as const) : ("active" as const) };
+  }
+
+  /**
+   * Best-effort and never blocks the confirm response: the deletion already
+   * happened, this is purely an FYI with a way back in if they can't sign in.
+   */
+  private async sendDeletionScheduledEmail(
+    userId: string,
+    scheduledPurgeAt: Date,
+  ): Promise<void> {
+    try {
+      const user = await this.repository.getUser(userId);
+      if (!user?.email || !this.env.ADMIN_CONSOLE_URL) return;
+      const token = await this.tokens.issueReactivationToken(
+        userId,
+        scheduledPurgeAt,
+      );
+      const reactivateUrl = `${this.env.ADMIN_CONSOLE_URL.replace(/\/$/, "")}/reactivate?token=${encodeURIComponent(token)}`;
+      const email = buildAccountDeletionScheduledEmail(
+        scheduledPurgeAt,
+        reactivateUrl,
+      );
+      await this.emails.sendBestEffort(
+        { to: user.email, subject: email.subject, html: email.htmlContent, text: email.textContent },
+        `account-deletion-scheduled:${userId}:${scheduledPurgeAt.toISOString()}`,
+      );
+    } catch (error) {
+      this.logger.warn({ err: error, userId }, "Could not send the deletion-scheduled email");
+    }
   }
 }
 
@@ -376,12 +448,12 @@ function normalizePhone(value: string): string {
   }
 }
 
-function maskPhone(phone: string): string {
+export function maskPhone(phone: string): string {
   if (phone.length <= 4) return "****";
   return `${phone.slice(0, 4)}****${phone.slice(-2)}`;
 }
 
-function maskEmail(email: string): string {
+export function maskEmail(email: string): string {
   const [local, domain] = email.split("@");
   if (!local || !domain) return "****";
   const visible = local.slice(0, Math.min(2, local.length));

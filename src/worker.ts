@@ -12,6 +12,7 @@ import {
   runtimeVersion,
 } from "./infrastructure/runtime/runtime.js";
 import { EngagementService } from "./modules/engagement/index.js";
+import { AccountPurgeService } from "./modules/settings/index.js";
 
 
 async function bootstrap(): Promise<void> {
@@ -37,6 +38,23 @@ async function bootstrap(): Promise<void> {
   };
   await runReminders();
   setInterval(() => void runReminders(), 15 * 60 * 1000);
+
+  const accountPurge = app.get(AccountPurgeService);
+  let purging = false;
+  const runAccountPurge = async () => {
+    if (purging) return;
+    purging = true;
+    try {
+      const count = await accountPurge.purgeExpiredDeletions();
+      if (count) logger.log(`Permanently deleted ${count} account(s) past their recovery window`);
+    } catch (error) {
+      logger.error("Could not run the account deletion purge", error);
+    } finally {
+      purging = false;
+    }
+  };
+  await runAccountPurge();
+  setInterval(() => void runAccountPurge(), 15 * 60 * 1000);
 }
 
 void bootstrap();

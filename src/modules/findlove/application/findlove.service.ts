@@ -32,6 +32,11 @@ const MIN_AGE = 18;
 
 @Injectable()
 export class FindLoveService {
+  /** Called when permanently deleting an account. */
+  async revokeActiveSubscriptions(userId: string, now: Date): Promise<void> {
+    await this.findlove.revokeActiveSubscriptions(userId, now);
+  }
+
   async ageVerificationDocument(id: string, side: "front" | "back") {
     const verification = await this.findlove.ageVerificationDocument(id);
     const key =

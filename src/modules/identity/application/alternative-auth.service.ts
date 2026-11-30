@@ -106,7 +106,8 @@ export class AlternativeAuthService {
           ? !user
           : Boolean(
               user?.emailVerifiedAt &&
-              user.status === "ACTIVE" &&
+              // A pending-deletion account may still recover by signing back in.
+              (user.status === "ACTIVE" || user.status === "PENDING_DELETION") &&
               user.role !== "ADMIN",
             );
       await tx.emailSignInCode.updateMany({
@@ -220,7 +221,8 @@ export class AlternativeAuthService {
         if (
           challenge.purpose === "login" &&
           (!existing?.emailVerifiedAt ||
-            existing.status !== "ACTIVE" ||
+            (existing.status !== "ACTIVE" &&
+              existing.status !== "PENDING_DELETION") ||
             existing.role === "ADMIN")
         )
           return null;
@@ -354,14 +356,21 @@ export class AlternativeAuthService {
   }
 
   private async session(userId: string) {
-    const user = await this.users.findById(userId);
-    if (
-      !user ||
-      user.status !== "ACTIVE" ||
-      user.deletedAt ||
-      user.role === "ADMIN"
-    )
+    let user = await this.users.findById(userId);
+    if (!user || user.deletedAt || user.role === "ADMIN")
       throw AppError.unauthenticated();
+    if (user.status !== "ACTIVE") {
+      const recovered =
+        user.status === "PENDING_DELETION" &&
+        (await this.users.reactivateIfRecoverable(user.id, this.clock.now()));
+      if (!recovered) throw AppError.unauthenticated();
+      user = {
+        ...user,
+        status: "ACTIVE",
+        deletionRequestedAt: null,
+        scheduledPurgeAt: null,
+      };
+    }
     const refresh = this.tokens.issueRefreshToken();
     const roles = toAuthRoles(user);
     const access = await this.tokens.issueAccessToken({

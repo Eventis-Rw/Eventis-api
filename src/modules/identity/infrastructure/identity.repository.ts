@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type {
   OtpVerification as PrismaOtp,
+  Prisma,
   User as PrismaUser,
   RefreshSession as PrismaSession,
 } from "@prisma/client";
@@ -9,6 +10,7 @@ import { Clock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
 import { PrismaService } from "../../../infrastructure/database/prisma.service.js";
 import type { OtpPurpose, OtpRecord } from "../domain/otp.js";
+import { tryNormalizeRwandaPhone } from "../domain/phone.js";
 import type { RefreshSession, User } from "../domain/user.js";
 
 @Injectable()
@@ -121,6 +123,35 @@ export class UserRepository {
     });
   }
 
+  /** Recent account-deletion activity (requested / cancelled-by-recovery / permanently purged), newest first. */
+  async listDeletionAuditEvents(limit: number): Promise<
+    {
+      id: string;
+      action: string;
+      actorId: string | null;
+      actorRole: string;
+      subjectId: string | null;
+      changes: Prisma.JsonValue;
+      createdAt: Date;
+    }[]
+  > {
+    const rows = await this.prisma.auditLog.findMany({
+      where: { action: { startsWith: "account.deletion." } },
+      orderBy: { id: "desc" },
+      take: limit,
+      select: {
+        id: true,
+        action: true,
+        actorId: true,
+        actorRole: true,
+        subjectId: true,
+        changes: true,
+        createdAt: true,
+      },
+    });
+    return rows.map((row) => ({ ...row, id: row.id.toString() }));
+  }
+
   async findByPhone(phone: string): Promise<User | null> {
     const row = await this.prisma.user.findUnique({ where: { phone } });
     return row ? toUserDomain(row) : null;
@@ -153,13 +184,31 @@ export class UserRepository {
     skip: number;
     take: number;
   }) {
+    const query = input.query.trim();
+    // Name/username match fuzzily; phone and email (more sensitive, and
+    // guessable in sequence) only match a full, normalized value so the
+    // endpoint can't be used to enumerate users by partial contact info.
+    const matchers: Prisma.UserWhereInput[] = query
+      ? [
+          { username: { contains: query, mode: "insensitive" as const } },
+          { displayName: { contains: query, mode: "insensitive" as const } },
+          { firstName: { contains: query, mode: "insensitive" as const } },
+          { lastName: { contains: query, mode: "insensitive" as const } },
+          ...(query.includes("@")
+            ? [{ email: { equals: query, mode: "insensitive" as const } }]
+            : []),
+          ...(tryNormalizeRwandaPhone(query)
+            ? [{ phone: tryNormalizeRwandaPhone(query)! }]
+            : []),
+        ]
+      : [];
     return this.prisma.user.findMany({
       where: {
         id: { not: input.viewerId },
         status: "ACTIVE",
         deletedAt: null,
         profileVisibility: "PUBLIC",
-        ...(input.query ? { username: { contains: input.query, mode: "insensitive" as const } } : {}),
+        ...(matchers.length ? { OR: matchers } : {}),
         blocksCreated: { none: { blockedId: input.viewerId } },
         blocksReceived: { none: { blockerId: input.viewerId } },
       },
@@ -275,7 +324,7 @@ export class UserRepository {
       expiresAt: Date;
     };
     now: Date;
-  }): Promise<{ user: User }> {
+  }): Promise<{ user: User; isNewUser: boolean }> {
     return this.prisma.$transaction(async (tx) => {
       const otp = await tx.otpVerification.findUnique({
         where: { id: input.otpId },
@@ -294,6 +343,7 @@ export class UserRepository {
       if (userRow && otp.purpose === "SIGN_UP") {
         throw new Error("phone already registered");
       }
+      const isNewUser = !userRow;
       if (!userRow) {
         if (otp.purpose === "SIGN_UP" && (!otp.firstName || !otp.accountType)) {
           throw new Error("signup information missing");
@@ -316,7 +366,17 @@ export class UserRepository {
           },
         });
       } else if (userRow.status !== "ACTIVE") {
-        throw new Error("user inactive");
+        // Signing back in during the 30-day recovery window is the
+        // "identity verification" that cancels a pending deletion.
+        const recovered = await this.reactivateIfRecoverable(
+          userRow.id,
+          input.now,
+          tx,
+        );
+        if (!recovered) throw new Error("user inactive");
+        userRow = await tx.user.findUniqueOrThrow({
+          where: { id: userRow.id },
+        });
       } else if (input.pinHash) {
         userRow = await tx.user.update({
           where: { id: userRow.id },
@@ -333,8 +393,39 @@ export class UserRepository {
         },
       });
 
-      return { user: toUserDomain(userRow) };
+      return { user: toUserDomain(userRow), isNewUser };
     });
+  }
+
+  /**
+   * Cancels a pending account deletion if `userId` is still within its
+   * 30-day recovery window — the shared "sign back in to recover" primitive
+   * every sign-in path (OTP, PIN, social) calls once its own credential
+   * check already succeeded. Returns whether it actually reactivated the
+   * account (false for anything else: ACTIVE, INACTIVE, or past the window).
+   */
+  async reactivateIfRecoverable(
+    userId: string,
+    now: Date,
+    transaction: Prisma.TransactionClient = this.prisma,
+  ): Promise<boolean> {
+    const result = await transaction.user.updateMany({
+      where: { id: userId, status: "PENDING_DELETION", scheduledPurgeAt: { gt: now } },
+      data: { status: "ACTIVE", deletionRequestedAt: null, scheduledPurgeAt: null },
+    });
+    if (result.count > 0) {
+      await transaction.auditLog.create({
+        data: {
+          actorId: userId,
+          actorRole: "user",
+          action: "account.deletion.cancelled",
+          subjectType: "user",
+          subjectId: userId,
+          changes: { reason: "recovered_via_sign_in" },
+        },
+      });
+    }
+    return result.count > 0;
   }
 }
 
@@ -433,6 +524,9 @@ function toUserDomain(row: PrismaUser): User {
     profileVisibility: row.profileVisibility,
     lastSeenAt: row.lastSeenAt,
     deletedAt: row.deletedAt,
+    deletionRequestedAt: row.deletionRequestedAt,
+    scheduledPurgeAt: row.scheduledPurgeAt,
+    reactivationRequestedAt: row.reactivationRequestedAt,
     status: row.status,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

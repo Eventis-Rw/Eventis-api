@@ -6,7 +6,7 @@ import { Server, type Socket } from "socket.io";
 import { z } from "zod";
 
 import { AppError } from "../../../common/errors/app-error.js";
-import { UpdateProfileService, VerifyAccessTokenService } from "../../identity/index.js";
+import { UpdateProfileService, VerifyAccessTokenService, VerifyOtpService } from "../../identity/index.js";
 import { ChatService } from "../application/chat.service.js";
 import { PolicyViolationError } from "../domain/chat.js";
 
@@ -37,11 +37,13 @@ export class ChatRealtimeGateway implements OnModuleDestroy {
   private readonly userIdBySocketId = new Map<string, string>();
 
   private avatarChanges?: Subscription;
+  private newUserRegistrations?: Subscription;
 
   constructor(
     private readonly verifyAccessToken: VerifyAccessTokenService,
     private readonly chat: ChatService,
     private readonly profiles: UpdateProfileService,
+    private readonly otpVerification: VerifyOtpService,
   ) {}
 
   attach(server: HttpServer): void {
@@ -74,10 +76,16 @@ export class ChatRealtimeGateway implements OnModuleDestroy {
         this.logger.warn("Could not notify chat participants of a profile photo update");
       });
     });
+    this.newUserRegistrations = this.otpVerification.userRegistered.subscribe(({ userId }) => {
+      void this.chat.notifyContactsOfNewUser(userId).catch(() => {
+        this.logger.warn("Could not notify contacts of a new Eventis user");
+      });
+    });
   }
 
   async close(): Promise<void> {
     this.avatarChanges?.unsubscribe();
+    this.newUserRegistrations?.unsubscribe();
     const io = this.io;
     this.io = null;
     if (!io) return;
