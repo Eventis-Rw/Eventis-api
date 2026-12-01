@@ -5,7 +5,10 @@ import type { LoveProfileWithPhotos } from "../infrastructure/findlove.repositor
 export function ageFromDate(dateOfBirth: Date, now = new Date()): number {
   let age = now.getUTCFullYear() - dateOfBirth.getUTCFullYear();
   const month = now.getUTCMonth() - dateOfBirth.getUTCMonth();
-  if (month < 0 || (month === 0 && now.getUTCDate() < dateOfBirth.getUTCDate())) {
+  if (
+    month < 0 ||
+    (month === 0 && now.getUTCDate() < dateOfBirth.getUTCDate())
+  ) {
     age -= 1;
   }
   return age;
@@ -43,6 +46,12 @@ export function toLoveProfileResponse(
       key: photo.key,
       url: photoUrl(photo.key),
       position: photo.position,
+      role:
+        photo.position === 0
+          ? "PROFILE"
+          : photo.position === 1
+            ? "BACKGROUND"
+            : "EXTRA",
       isPrimary: photo.isPrimary,
     })),
     createdAt: profile.createdAt.toISOString(),
@@ -77,8 +86,7 @@ export function toConnectionResponse(
     status: row.status,
     message: row.message,
     conversationId: row.conversationId,
-    direction:
-      row.fromProfileId === viewerProfileId ? "outgoing" : "incoming",
+    direction: row.fromProfileId === viewerProfileId ? "outgoing" : "incoming",
     otherProfile: other ? toLoveProfileResponse(other, photoUrl) : null,
     createdAt: row.createdAt.toISOString(),
     respondedAt: row.respondedAt?.toISOString() ?? null,

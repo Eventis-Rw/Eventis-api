@@ -681,8 +681,12 @@ function normalizeUsername(value: string): string {
 }
 
 function assertPhotos(photoKeys: string[]): void {
-  if (photoKeys.length > 6) {
-    throw AppError.validation({ photoKeys: ["Add at most 6 photos"] });
+  if (photoKeys.length < 2 || photoKeys.length > 4) {
+    throw AppError.validation({
+      photoKeys: [
+        "Add a profile picture and a background picture, with up to two optional extra pictures",
+      ],
+    });
   }
   if (photoKeys.some((key) => !key.trim())) {
     throw AppError.validation({ photoKeys: ["Photo keys cannot be empty"] });

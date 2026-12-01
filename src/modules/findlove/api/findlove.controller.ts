@@ -77,14 +77,14 @@ const profileSchema = z.object({
     .nullable()
     .optional(),
   lookingFor: z.string().trim().max(120).nullable().optional(),
-  photoKeys: z.array(z.string().trim().min(1).max(500)).max(6).optional(),
+  photoKeys: z.array(z.string().trim().min(1).max(500)).min(2).max(4),
 });
 const profilePatchSchema = profileSchema
   .omit({ username: true, accountType: true })
   .partial()
   .refine((value) => Object.keys(value).length > 0);
 const photosSchema = z.object({
-  photoKeys: z.array(z.string().trim().min(1).max(500)).max(6),
+  photoKeys: z.array(z.string().trim().min(1).max(500)).min(2).max(4),
 });
 const discoverSchema = pageSchema.extend({
   country: z.string().trim().max(80).optional(),

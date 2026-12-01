@@ -271,7 +271,6 @@ export class FindLoveRepository {
         where: { id: profile.id },
         include: {
           photos: {
-            where: { moderationStatus: "approved" },
             orderBy: { position: "asc" },
           },
         },
@@ -305,7 +304,6 @@ export class FindLoveRepository {
       where: { userId },
       include: {
         photos: {
-          where: { moderationStatus: "approved" },
           orderBy: { position: "asc" },
         },
       },
@@ -318,17 +316,28 @@ export class FindLoveRepository {
     keys: string[],
   ): Promise<LoveProfileWithPhotos> {
     await this.prisma.$transaction(async (tx) => {
-      await tx.loveProfilePhoto.deleteMany({ where: { profileId } });
-      if (keys.length) {
-        await tx.loveProfilePhoto.createMany({
-          data: keys.map((key, index) => ({
-            profileId,
-            key,
-            position: index,
-            isPrimary: index === 0,
-          })),
-        });
+      const existing = await tx.loveProfilePhoto.findMany({
+        where: { profileId },
+      });
+      const kept: string[] = [];
+      for (const [position, key] of keys.entries()) {
+        // Keeping a picture must also keep its moderation result when editing or reordering.
+        const previous = existing.find(
+          (photo) => photo.key === key && !kept.includes(photo.id),
+        );
+        const photo = previous
+          ? await tx.loveProfilePhoto.update({
+              where: { id: previous.id },
+              data: { position, isPrimary: position === 0 },
+            })
+          : await tx.loveProfilePhoto.create({
+              data: { profileId, key, position, isPrimary: position === 0 },
+            });
+        kept.push(photo.id);
       }
+      await tx.loveProfilePhoto.deleteMany({
+        where: { profileId, id: { notIn: kept } },
+      });
       await tx.loveProfile.update({
         where: { userId },
         data: { updatedAt: this.clock.now() },
@@ -338,7 +347,6 @@ export class FindLoveRepository {
       where: { userId },
       include: {
         photos: {
-          where: { moderationStatus: "approved" },
           orderBy: { position: "asc" },
         },
       },

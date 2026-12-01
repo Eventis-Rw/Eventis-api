@@ -186,11 +186,48 @@ const database = process.env.EFFICIENCY_TEST_DATABASE_URL;
           });
           await service.createProfile(user.id, {
             username: randomUUID().replaceAll("-", "").slice(0, 20),
+            photoKeys: ["love/profile.jpg", "love/background.jpg"],
             gender: "MAN",
             interestedIn: "EVERYONE",
             dateOfBirth: new Date("1999-01-01"),
             country: "RW",
           });
+          const owned = await repo.getProfile(user.id);
+          expect(owned?.photos.map((photo) => photo.key)).toEqual([
+            "love/profile.jpg",
+            "love/background.jpg",
+          ]);
+          await tx.loveProfilePhoto.updateMany({
+            where: { profileId: owned!.id },
+            data: { moderationStatus: "approved" },
+          });
+          const edited = await service.replacePhotos(user.id, [
+            "love/profile.jpg",
+            "love/background.jpg",
+            "love/extra.jpg",
+          ]);
+          expect(edited.photos.map((photo) => photo.role)).toEqual([
+            "PROFILE",
+            "BACKGROUND",
+            "EXTRA",
+          ]);
+          expect(
+            (
+              await tx.loveProfilePhoto.findMany({
+                where: { profileId: owned!.id },
+                orderBy: { position: "asc" },
+              })
+            ).map((photo) => photo.moderationStatus),
+          ).toEqual(["approved", "approved", "pending"]);
+          expect((await repo.findProfileById(owned!.id))?.photos).toHaveLength(
+            2,
+          );
+          await service.replacePhotos(user.id, [
+            "love/new-profile.jpg",
+            "love/background.jpg",
+          ]);
+          const visible = await repo.findProfileById(owned!.id);
+          expect(visible?.photos.map((photo) => photo.position)).toEqual([1]);
           expect(await service.getOnboarding(user.id)).toEqual({
             step: "complete",
           });

@@ -343,11 +343,80 @@ describe("FindLove onboarding submissions", () => {
     );
     await service.createProfile("me", {
       username: "member",
+      photoKeys: ["love/profile.jpg", "love/background.jpg"],
       gender: "MAN",
       interestedIn: "EVERYONE",
       dateOfBirth: new Date("1999-01-01"),
       country: "RW",
     });
     expect(saved?.dateOfBirth).toEqual(new Date("2000-01-01"));
+  });
+});
+
+describe("FindLove picture roles and limits", () => {
+  const setup = () => {
+    let saved: unknown;
+    const repo = {
+      getLatestAgeVerification: () =>
+        Promise.resolve({
+          status: "MANUAL_REVIEW",
+          dateOfBirth: new Date("2000-01-01"),
+        }),
+      getProfile: () => Promise.resolve(null),
+      usernameExists: () => Promise.resolve(false),
+      createProfile: (input: Record<string, unknown>) => {
+        saved = input.photoKeys;
+        return Promise.resolve({ ...profile("me"), ...input });
+      },
+    };
+    return {
+      service: new FindLoveService(
+        repo as unknown as FindLoveRepository,
+        clock,
+        storage,
+        {} as never,
+        {} as Env,
+      ),
+      saved: () => saved,
+    };
+  };
+  const input = {
+    username: "member",
+    gender: "MAN" as const,
+    interestedIn: "EVERYONE" as const,
+    dateOfBirth: new Date("2000-01-01"),
+    country: "RW",
+  };
+  test("creation and replacement require both pictures and reject more than two extras", async () => {
+    const { service } = setup();
+    for (const photoKeys of [
+      [],
+      ["profile"],
+      ["profile", "background", "extra1", "extra2", "extra3"],
+    ]) {
+      await rejects(
+        service.createProfile("me", { ...input, photoKeys }),
+        /Some fields need attention/,
+      );
+      await rejects(
+        service.replacePhotos("me", photoKeys),
+        /Some fields need attention/,
+      );
+    }
+    await rejects(
+      service.createProfile("me", { ...input, photoKeys: ["profile", " "] }),
+      /Some fields need attention/,
+    );
+  });
+  test("two required pictures and zero to two extras keep their persisted order", async () => {
+    for (const photoKeys of [
+      ["profile", "background"],
+      ["profile", "background", "extra1"],
+      ["profile", "background", "extra1", "extra2"],
+    ]) {
+      const { service, saved } = setup();
+      await service.createProfile("me", { ...input, photoKeys });
+      expect(saved()).toEqual(photoKeys);
+    }
   });
 });
