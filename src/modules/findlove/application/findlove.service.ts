@@ -207,6 +207,35 @@ export class FindLoveService {
     return toAgeVerificationResponse(row);
   }
 
+  async getOnboarding(userId: string) {
+    const facts = await this.findlove.accessFacts(userId, this.clock.now());
+    if (facts.user?.status !== "ACTIVE" || facts.user.deletedAt)
+      throw AppError.forbidden("This account is not active");
+    return { step: await this.onboardingStep(userId, facts) };
+  }
+
+  private async onboardingStep(
+    userId: string,
+    facts: Awaited<ReturnType<FindLoveRepository["accessFacts"]>>,
+  ) {
+    if (
+      !facts.verification ||
+      !["PROCESSING", "MANUAL_REVIEW", "VERIFIED"].includes(
+        facts.verification.status,
+      )
+    )
+      return "verification" as const;
+    const profile = await this.findlove.getProfile(userId);
+    if (!profile) return "profile" as const;
+    if (
+      facts.user?.findLoveProfileType === "PRIVATE" &&
+      facts.subscription?.accountType !== "PRIVATE" &&
+      !(await this.findlove.hasSubmittedPrivatePayment(userId))
+    )
+      return "payment" as const;
+    return "complete" as const;
+  }
+
   async getMyProfile(userId: string) {
     const profile = await this.findlove.getProfile(userId);
     return profile ? this.present(profile) : null;
@@ -225,6 +254,7 @@ export class FindLoveService {
   async createProfile(
     userId: string,
     input: {
+      accountType?: "PUBLIC" | "PRIVATE";
       username: string;
       gender: LoveGender;
       interestedIn: LoveInterestedIn;
@@ -246,11 +276,17 @@ export class FindLoveService {
       });
     }
     const verification = await this.findlove.getLatestAgeVerification(userId);
-    if (!verification || verification.status !== "VERIFIED") {
+    if (
+      !verification ||
+      !["PROCESSING", "MANUAL_REVIEW", "VERIFIED"].includes(verification.status)
+    ) {
       throw AppError.forbidden(
-        "Complete age verification before creating a Love profile",
+        "Submit age verification before creating a Love profile",
       );
     }
+    const dateOfBirth = verification.dateOfBirth ?? input.dateOfBirth;
+    if (ageFromDate(dateOfBirth) < MIN_AGE)
+      throw AppError.forbidden("FindLove is for adults 18 and older");
     const existing = await this.findlove.getProfile(userId);
     if (existing) {
       throw AppError.conflict(
@@ -268,10 +304,11 @@ export class FindLoveService {
     assertPhotos(input.photoKeys ?? []);
     const profile = await this.findlove.createProfile({
       userId,
+      accountType: input.accountType ?? "PUBLIC",
       username,
       gender: input.gender,
       interestedIn: input.interestedIn,
-      dateOfBirth: input.dateOfBirth,
+      dateOfBirth,
       country: input.country.trim(),
       city: input.city?.trim() ?? "",
       neighborhood: input.neighborhood?.trim() ?? "",
@@ -404,14 +441,17 @@ export class FindLoveService {
     const actorAccess = await this.assertEligible(userId);
     const targetAccess = await this.assertVerified(target.userId);
     const permissions =
-      (actorAccess.subscription?.permissionsSnapshot as unknown as Permissions | null) ??
+      (actorAccess.subscription
+        ?.permissionsSnapshot as unknown as Permissions | null) ??
       defaultPermissions();
     const actorTier =
-      (actorAccess.subscription?.accountType ?? actorAccess.user?.findLoveProfileType) === "PRIVATE"
+      (actorAccess.subscription?.accountType ??
+        actorAccess.user?.findLoveProfileType) === "PRIVATE"
         ? "private"
         : "public";
     const targetTier =
-      (targetAccess.subscription?.accountType ?? targetAccess.user?.findLoveProfileType) === "PRIVATE"
+      (targetAccess.subscription?.accountType ??
+        targetAccess.user?.findLoveProfileType) === "PRIVATE"
         ? "private"
         : "public";
     if (!permissions[actorTier][targetTier])
@@ -463,14 +503,17 @@ export class FindLoveService {
     const actorAccess = await this.assertEligible(userId);
     const targetAccess = await this.assertVerified(target.userId);
     const permissions =
-      (actorAccess.subscription?.permissionsSnapshot as unknown as Permissions | null) ??
+      (actorAccess.subscription
+        ?.permissionsSnapshot as unknown as Permissions | null) ??
       defaultPermissions();
     const actorTier =
-      (actorAccess.subscription?.accountType ?? actorAccess.user?.findLoveProfileType) === "PRIVATE"
+      (actorAccess.subscription?.accountType ??
+        actorAccess.user?.findLoveProfileType) === "PRIVATE"
         ? "private"
         : "public";
     const targetTier =
-      (targetAccess.subscription?.accountType ?? targetAccess.user?.findLoveProfileType) === "PRIVATE"
+      (targetAccess.subscription?.accountType ??
+        targetAccess.user?.findLoveProfileType) === "PRIVATE"
         ? "private"
         : "public";
     if (!permissions[actorTier][targetTier])
@@ -574,9 +617,19 @@ export class FindLoveService {
     if (facts.user?.status !== "ACTIVE" || facts.user.deletedAt) {
       throw AppError.forbidden("This account is not active");
     }
-    if (facts.verification?.dateOfBirth && !adult(
-      facts.verification.dateOfBirth.toISOString().slice(0, 10), this.clock.nowMs(),
-    )) throw AppError.forbidden("FindLove is for adults 18 and older");
+    if (
+      facts.verification?.dateOfBirth &&
+      !adult(
+        facts.verification.dateOfBirth.toISOString().slice(0, 10),
+        this.clock.nowMs(),
+      )
+    )
+      throw AppError.forbidden("FindLove is for adults 18 and older");
+    const step = await this.onboardingStep(userId, facts);
+    if (step !== "complete")
+      throw AppError.forbidden(
+        "Complete your FindLove onboarding submissions before browsing",
+      );
     return facts;
   }
 
@@ -598,7 +651,10 @@ export class FindLoveService {
 
   private async assertEligible(userId: string) {
     const facts = await this.assertVerified(userId);
-    if (facts.user?.findLoveProfileType === "PRIVATE" && !facts.subscription) throw AppError.forbidden("An active membership is required for Private accounts");
+    if (facts.user?.findLoveProfileType === "PRIVATE" && !facts.subscription)
+      throw AppError.forbidden(
+        "An active membership is required for Private accounts",
+      );
     return facts;
   }
 

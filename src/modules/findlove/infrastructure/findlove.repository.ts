@@ -76,8 +76,7 @@ export class FindLoveRepository {
         accountType,
         startsAt: now,
         expiresAt: new Date(now.getTime() + DEV_MEMBERSHIP_PERIOD_MS),
-        permissionsSnapshot:
-          defaultPermissions(),
+        permissionsSnapshot: defaultPermissions(),
       },
     });
   }
@@ -89,7 +88,12 @@ export class FindLoveRepository {
     transaction: Prisma.TransactionClient = this.prisma,
   ): Promise<void> {
     await transaction.serviceSubscription.updateMany({
-      where: { userId, service: "FINDLOVE", revokedAt: null, expiresAt: { gt: now } },
+      where: {
+        userId,
+        service: "FINDLOVE",
+        revokedAt: null,
+        expiresAt: { gt: now },
+      },
       data: { revokedAt: now },
     });
   }
@@ -157,14 +161,37 @@ export class FindLoveRepository {
           ...(input.dateOfBirth ? { dateOfBirth: input.dateOfBirth } : {}),
         },
       });
-      if (input.status === "VERIFIED" && input.dateOfBirth) {
+      if (input.status === "VERIFIED" && row.dateOfBirth) {
         await tx.user.update({
           where: { id: row.userId },
-          data: { dateOfBirth: input.dateOfBirth },
+          data: { dateOfBirth: row.dateOfBirth },
+        });
+        await tx.loveProfile.updateMany({
+          where: { userId: row.userId },
+          data: { dateOfBirth: row.dateOfBirth },
         });
       }
       return row;
     });
+  }
+
+  async hasSubmittedPrivatePayment(userId: string) {
+    const [subscription, payment] = await Promise.all([
+      this.prisma.serviceSubscription.findFirst({
+        where: { userId, service: "FINDLOVE", accountType: "PRIVATE" },
+        select: { id: true },
+      }),
+      this.prisma.manualPaymentSubmission.findFirst({
+        where: {
+          userId,
+          platform: "FINDLOVE",
+          status: { in: ["PENDING", "UNDER_REVIEW", "APPROVED"] },
+          planSnapshot: { path: ["accountType"], equals: "PRIVATE" },
+        },
+        select: { id: true },
+      }),
+    ]);
+    return !!subscription || !!payment;
   }
 
   async getProfile(userId: string): Promise<LoveProfileWithPhotos | null> {
@@ -191,6 +218,7 @@ export class FindLoveRepository {
   }
 
   async createProfile(input: {
+    accountType: "PUBLIC" | "PRIVATE";
     userId: string;
     username: string;
     gender: LoveGender;
@@ -236,7 +264,7 @@ export class FindLoveRepository {
         data: {
           dateOfBirth: input.dateOfBirth,
           gender: input.gender,
-          findLoveProfileType: "PRIVATE",
+          findLoveProfileType: input.accountType,
         },
       });
       return tx.loveProfile.findUniqueOrThrow({
@@ -335,9 +363,16 @@ export class FindLoveRepository {
       Prisma.sql`v.status = 'VERIFIED' AND v.date_of_birth <= ${cutoff}::date`,
     ];
     if (input.city) conditions.push(Prisma.sql`p.city = ${input.city}`);
-    if (input.gender) conditions.push(Prisma.sql`p.gender::text = ${input.gender}`);
-    if (input.minAge) conditions.push(Prisma.sql`p.date_of_birth <= ${dateYearsAgo(now, input.minAge)}::date`);
-    if (input.maxAge) conditions.push(Prisma.sql`p.date_of_birth >= ${dateYearsAgo(now, input.maxAge)}::date`);
+    if (input.gender)
+      conditions.push(Prisma.sql`p.gender::text = ${input.gender}`);
+    if (input.minAge)
+      conditions.push(
+        Prisma.sql`p.date_of_birth <= ${dateYearsAgo(now, input.minAge)}::date`,
+      );
+    if (input.maxAge)
+      conditions.push(
+        Prisma.sql`p.date_of_birth >= ${dateYearsAgo(now, input.maxAge)}::date`,
+      );
     const from = Prisma.sql`
       FROM love_profiles p JOIN users u ON u.id = p.user_id
       JOIN LATERAL (
@@ -351,14 +386,26 @@ export class FindLoveRepository {
         SELECT p.id ${from} ORDER BY p.last_active_at DESC NULLS FIRST, p.created_at DESC, p.id
         LIMIT ${input.take} OFFSET ${input.skip}
       `),
-      this.prisma.$queryRaw<Array<{ total: number }>>(Prisma.sql`SELECT count(*)::int AS total ${from}`),
+      this.prisma.$queryRaw<Array<{ total: number }>>(
+        Prisma.sql`SELECT count(*)::int AS total ${from}`,
+      ),
     ]);
-    const rows = ids.length ? await this.prisma.loveProfile.findMany({
-      where: { id: { in: ids.map(row => row.id) } },
-      include: { photos: { where: { moderationStatus: "approved" }, orderBy: { position: "asc" } } },
-    }) : [];
-    const byId = new Map(rows.map(row => [row.id, row]));
-    const items = ids.flatMap(row => { const profile = byId.get(row.id); return profile ? [profile] : []; });
+    const rows = ids.length
+      ? await this.prisma.loveProfile.findMany({
+          where: { id: { in: ids.map((row) => row.id) } },
+          include: {
+            photos: {
+              where: { moderationStatus: "approved" },
+              orderBy: { position: "asc" },
+            },
+          },
+        })
+      : [];
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const items = ids.flatMap((row) => {
+      const profile = byId.get(row.id);
+      return profile ? [profile] : [];
+    });
     const total = counts[0]?.total ?? 0;
     return { items, total };
   }

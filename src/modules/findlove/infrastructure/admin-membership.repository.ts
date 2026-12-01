@@ -436,7 +436,10 @@ export class AdminMembershipRepository {
                       : "FAILED",
                 expiresAt: new Date(now.getTime() + 30 * 86400000),
                 paidAt: payment.status === "success" ? now : null,
-                planSnapshot: { plan: { ...payment.plan }, permissions: payment.permissions },
+                planSnapshot: {
+                  plan: { ...payment.plan },
+                  permissions: payment.permissions,
+                },
               },
             });
           }
@@ -624,6 +627,17 @@ export class AdminMembershipRepository {
                   dateOfBirth: new Date(modifiedMember.dob + "T00:00:00Z"),
                 },
               });
+              if (status === "VERIFIED") {
+                const dateOfBirth = new Date(modifiedMember.dob + "T00:00:00Z");
+                await tx.user.update({
+                  where: { id: modifiedMember.id },
+                  data: { dateOfBirth },
+                });
+                await tx.loveProfile.updateMany({
+                  where: { userId: modifiedMember.id },
+                  data: { dateOfBirth },
+                });
+              }
             }
           }
           if (command.type === "report")

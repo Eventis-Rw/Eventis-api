@@ -29,10 +29,11 @@ const facts = (paid = false, type = "PUBLIC") => ({
 const storage = { getPublicUrl: () => null } as unknown as StorageService;
 
 describe("FindLove browsing during review and verified interactions", () => {
-  test("an unpaid Private member can browse globally while interactions require payment", async () => {
+  test("a Private member with a submitted payment can browse while approval is pending", async () => {
     const queries: unknown[] = [];
     const repository = {
       accessFacts: () => Promise.resolve(facts(false, "PRIVATE")),
+      hasSubmittedPrivatePayment: () => Promise.resolve(true),
       getProfile: () => Promise.resolve(profile("me")),
       findProfileById: () => Promise.resolve(profile("other")),
       touchProfile: () => Promise.resolve(),
@@ -83,8 +84,9 @@ describe("FindLove browsing during review and verified interactions", () => {
             dateOfBirth: new Date("2000-01-01"),
           },
         }),
-      getProfile: () => Promise.resolve(null),
+      getProfile: () => Promise.resolve(profile("me")),
       findProfileById: () => Promise.resolve(profile("other", "KE")),
+      touchProfile: () => Promise.resolve(),
       discover: () =>
         Promise.resolve({ items: [profile("other", "KE")], total: 1 }),
     };
@@ -200,5 +202,152 @@ describe("FindLove browsing during review and verified interactions", () => {
       /active membership/,
     );
     await rejects(service.markRead("me", "other"), /active membership/);
+  });
+});
+
+describe("FindLove onboarding submissions", () => {
+  const setup = (
+    options: {
+      verification?: string | null;
+      profile?: boolean;
+      private?: boolean;
+      submitted?: boolean;
+      paid?: boolean;
+    } = {},
+  ) => {
+    let paymentChecks = 0;
+    const repository = {
+      accessFacts: () =>
+        Promise.resolve({
+          ...facts(options.paid, options.private ? "PRIVATE" : "PUBLIC"),
+          verification:
+            options.verification === null
+              ? null
+              : {
+                  status: options.verification ?? "MANUAL_REVIEW",
+                  dateOfBirth: new Date("2000-01-01"),
+                },
+        }),
+      getProfile: () => Promise.resolve(options.profile ? profile("me") : null),
+      hasSubmittedPrivatePayment: () => {
+        paymentChecks++;
+        return Promise.resolve(!!options.submitted);
+      },
+      discover: () => Promise.resolve({ items: [], total: 0 }),
+      touchProfile: () => Promise.resolve(),
+    };
+    const service = new FindLoveService(
+      repository as unknown as FindLoveRepository,
+      clock,
+      storage,
+      {} as never,
+      {} as Env,
+    );
+    return { service, paymentChecks: () => paymentChecks };
+  };
+
+  test("missing, failed and rejected ID submissions cannot browse even with an existing profile", async () => {
+    for (const verification of [null, "FAILED", "REJECTED"]) {
+      const { service } = setup({ verification, profile: true });
+      expect(await service.getOnboarding("me")).toEqual({
+        step: "verification",
+      });
+      await rejects(
+        service.discover("me", { page: 1, limit: 20 }),
+        /onboarding submissions/,
+      );
+      await rejects(
+        service.getProfileById("me", "other"),
+        /onboarding submissions/,
+      );
+    }
+  });
+
+  test("pending ID review still requires profile setup", async () => {
+    const { service } = setup();
+    expect(await service.getOnboarding("me")).toEqual({ step: "profile" });
+    await rejects(
+      service.discover("me", { page: 1, limit: 20 }),
+      /onboarding submissions/,
+    );
+  });
+
+  test("Public skips payment and can browse with a submitted ID and profile", async () => {
+    const { service, paymentChecks } = setup({ profile: true });
+    expect(await service.getOnboarding("me")).toEqual({ step: "complete" });
+    expect((await service.discover("me", { page: 1, limit: 20 })).total).toBe(
+      0,
+    );
+    expect(paymentChecks()).toBe(0);
+    await rejects(service.like("me", "other"), /Verified adult/);
+  });
+
+  test("Private must submit payment before browsing, even after age approval", async () => {
+    const { service } = setup({
+      profile: true,
+      private: true,
+      verification: "VERIFIED",
+    });
+    expect(await service.getOnboarding("me")).toEqual({ step: "payment" });
+    await rejects(
+      service.discover("me", { page: 1, limit: 20 }),
+      /onboarding submissions/,
+    );
+  });
+
+  test("Private payment submission unlocks browsing but approval still controls interactions", async () => {
+    const { service } = setup({
+      profile: true,
+      private: true,
+      submitted: true,
+      verification: "VERIFIED",
+    });
+    expect(await service.getOnboarding("me")).toEqual({ step: "complete" });
+    expect((await service.discover("me", { page: 1, limit: 20 })).total).toBe(
+      0,
+    );
+    await rejects(service.like("me", "other"), /active membership/);
+  });
+
+  test("an active Private subscription already satisfies the payment step", async () => {
+    const { service, paymentChecks } = setup({
+      profile: true,
+      private: true,
+      paid: true,
+    });
+    expect(await service.getOnboarding("me")).toEqual({ step: "complete" });
+    expect(paymentChecks()).toBe(0);
+  });
+
+  test("profile creation accepts pending review and uses the submitted date of birth", async () => {
+    let saved: Record<string, unknown> | undefined;
+    const repository = {
+      getLatestAgeVerification: () =>
+        Promise.resolve({
+          status: "MANUAL_REVIEW",
+          dateOfBirth: new Date("2000-01-01"),
+        }),
+      getProfile: () => Promise.resolve(null),
+      usernameExists: () => Promise.resolve(false),
+      createProfile: (input: Record<string, unknown>) => {
+        saved = input;
+        return Promise.resolve({ ...profile("me"), ...input });
+      },
+    };
+    const service = new FindLoveService(
+      repository as unknown as FindLoveRepository,
+      clock,
+      storage,
+      {} as never,
+      {} as Env,
+    );
+    await service.createProfile("me", {
+      username: "member",
+      gender: "MAN",
+      interestedIn: "EVERYONE",
+      dateOfBirth: new Date("1999-01-01"),
+      country: "RW",
+    });
+    expect(saved?.dateOfBirth).toEqual(new Date("2000-01-01"));
   });
 });
