@@ -146,6 +146,7 @@ enum OtpPurpose {
 }
 
 model User {
+  messageReactions MessageReaction[]
   id                      String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   adminAccountStatus      String?           @map("admin_account_status") @db.VarChar(20)
   phone                   String?           @unique @db.VarChar(30)
@@ -612,6 +613,7 @@ model ConversationParticipant {
 }
 
 model Message {
+  reactions MessageReaction[]
   id              String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   conversationId  String      @map("conversation_id") @db.Uuid
   senderId        String      @map("sender_id") @db.Uuid
@@ -2269,4 +2271,17 @@ model AdminLoginRateLimit {
 
   @@index([expiresAt])
   @@map("admin_login_rate_limits")
+}
+
+
+model MessageReaction {
+  messageId String @map("message_id") @db.Uuid
+  userId String @map("user_id") @db.Uuid
+  emoji String @db.VarChar(16)
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId])
+  @@index([userId])
+  @@map("message_reactions")
 }

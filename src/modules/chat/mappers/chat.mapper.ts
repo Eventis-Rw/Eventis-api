@@ -61,6 +61,7 @@ export interface PollResponse {
 }
 
 export interface MessageResponse {
+  reactions: Array<{ userId: string; emoji: string }>;
   id: string;
   conversationId: string;
   senderId: string;
@@ -172,6 +173,7 @@ export function toMessageResponse(row: MessageRecord): MessageResponse {
     senderId: row.senderId,
     type: row.type,
     content: deleted ? null : row.content,
+    reactions: deleted ? [] : row.reactions ?? [],
     replyToId: row.replyToId,
     clientMessageId: row.clientMessageId,
     forwardedFromId: row.forwardedFromId,

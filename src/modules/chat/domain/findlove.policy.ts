@@ -22,12 +22,6 @@ function evaluateStart(ctx: StartCtx): PolicyDecision {
   if (ctx.conversationType !== "DIRECT") return deny("PROFILE_INCOMPATIBLE");
   if (!ctx.actor.hasEligibleSubscription || !ctx.peer.hasEligibleSubscription)
     return deny("SUBSCRIPTION_REQUIRED");
-  if (
-    ctx.actor.country &&
-    ctx.peer.country &&
-    ctx.actor.country !== ctx.peer.country
-  )
-    return deny("PROFILE_INCOMPATIBLE");
   const status = ctx.connection?.status;
   if (status === "REJECTED" || status === "CANCELLED") {
     return deny("REQUEST_NOT_ACCEPTED");

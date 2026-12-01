@@ -115,7 +115,7 @@ describe("messaging policies", () => {
       ),
     ).toEqual(ALLOWED);
   });
-  it("applies saved connection permissions and country restrictions", async () => {
+  it("applies saved connection permissions across countries", async () => {
     expect(
       await findLovePolicy.canStart(
         startCtx({
@@ -134,7 +134,7 @@ describe("messaging policies", () => {
           peer: { ...actor, country: "Kenya" },
         }),
       ),
-    ).toEqual({ allowed: false, code: "PROFILE_INCOMPATIBLE" });
+    ).toEqual(ALLOWED);
     expect(
       await findLovePolicy.canStart(
         startCtx({ peer: { ...actor, hasEligibleSubscription: false } }),
