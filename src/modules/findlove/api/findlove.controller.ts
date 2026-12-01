@@ -53,6 +53,7 @@ const ageVerificationReviewSchema = z.object({
   dateOfBirth: z.coerce.date().optional(),
 });
 const profileSchema = z.object({
+  accountType: z.enum(["PUBLIC", "PRIVATE"]).default("PUBLIC"),
   username: z.string().trim().min(3).max(20),
   gender: z.enum(["MAN", "WOMAN", "PREFER_NOT_TO_SAY"]),
   interestedIn: z.enum(["WOMEN", "MEN", "EVERYONE"]),
@@ -76,14 +77,14 @@ const profileSchema = z.object({
     .nullable()
     .optional(),
   lookingFor: z.string().trim().max(120).nullable().optional(),
-  photoKeys: z.array(z.string().trim().min(1).max(500)).max(6).optional(),
+  photoKeys: z.array(z.string().trim().min(1).max(500)).min(2).max(4),
 });
 const profilePatchSchema = profileSchema
-  .omit({ username: true })
+  .omit({ username: true, accountType: true })
   .partial()
   .refine((value) => Object.keys(value).length > 0);
 const photosSchema = z.object({
-  photoKeys: z.array(z.string().trim().min(1).max(500)).max(6),
+  photoKeys: z.array(z.string().trim().min(1).max(500)).min(2).max(4),
 });
 const discoverSchema = pageSchema.extend({
   country: z.string().trim().max(80).optional(),
@@ -127,6 +128,11 @@ export class FindLoveController {
     private readonly chats: FindLoveChatService,
     private readonly notifications: FindLoveNotificationService,
   ) {}
+
+  @Get("onboarding")
+  onboarding(@CurrentUser() user: AuthenticatedUser | undefined) {
+    return this.findlove.getOnboarding(requireUser(user).userId);
+  }
 
   @Post("age-verification")
   submitAgeVerification(
