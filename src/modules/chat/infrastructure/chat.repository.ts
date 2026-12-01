@@ -1390,13 +1390,44 @@ export class ChatRepository {
 
   private async findConnectionFacts(
     input: {
+      service: MessagingService;
       conversationId: string | null;
       actorId: string;
       peerId: string | null;
     },
     _now: Date,
   ): Promise<ConnectionFacts | null> {
-    const row = input.conversationId
+    const loveConnection = input.service === "FINDLOVE" && (input.conversationId || input.peerId)
+      ? await this.prisma.loveConnection.findFirst({
+          where: input.conversationId
+            ? { conversationId: input.conversationId }
+            : {
+                OR: [
+                  { fromProfile: { userId: input.actorId }, toProfile: { userId: input.peerId! } },
+                  { fromProfile: { userId: input.peerId! }, toProfile: { userId: input.actorId } },
+                ],
+              },
+          include: {
+            fromProfile: { select: { userId: true } },
+            toProfile: { select: { userId: true } },
+          },
+          orderBy: { createdAt: "desc" },
+        })
+      : null;
+    const loveStatuses = {
+      PENDING: "PENDING",
+      ACCEPTED: "ACCEPTED",
+      DECLINED: "REJECTED",
+      CANCELLED: "CANCELLED",
+      REMOVED: "CANCELLED",
+    } as const;
+    const row = loveConnection
+      ? {
+          status: loveStatuses[loveConnection.status],
+          requesterId: loveConnection.fromProfile.userId,
+          recipientId: loveConnection.toProfile.userId,
+        }
+      : input.conversationId
       ? await this.prisma.connectionRequest.findUnique({
           where: { conversationId: input.conversationId },
         })
