@@ -24,6 +24,7 @@ import {
   INVITATION_RATE,
   INVITATION_TTL_MS,
   MESSAGE_RATE,
+  MESSAGE_REACTIONS,
   PolicyViolationError,
   assertPolicyAllowed,
   canTransitionCall,
@@ -929,6 +930,25 @@ export class ChatService {
       { ...toMessageResponse(updated), service: conversation.service },
     );
     return toMessageResponse(updated);
+  }
+
+  async reactToMessage(userId: string, messageId: string, emoji: string | null) {
+    if (emoji !== null && !(MESSAGE_REACTIONS as readonly string[]).includes(emoji)) {
+      throw AppError.validation({ emoji: ["Choose a supported reaction"] });
+    }
+    this.rateLimiter.consume(`reaction:${userId}`, this.clock.now(), MESSAGE_RATE.max, MESSAGE_RATE.windowMs);
+    const message = await this.chat.findMessageById(messageId);
+    if (!message || message.deletedAt) throw AppError.notFound("Message");
+    const conversation = await this.requireConversation(userId, message.conversationId);
+    await this.assertCanSend(userId, conversation);
+    const reactions = await this.chat.setMessageReaction(messageId, userId, emoji);
+    if (!reactions) throw AppError.notFound("Message");
+    const result = { messageId, conversationId: message.conversationId, reactions, service: conversation.service };
+    this.realtime.emitToUsers(
+      conversation.participants.filter(p => p.status === "ACTIVE").map(p => p.userId),
+      "chat:message:reactions", result,
+    );
+    return result;
   }
 
   async editMessage(userId: string, messageId: string, content: string) {

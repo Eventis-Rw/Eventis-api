@@ -213,14 +213,12 @@ export class FindLoveService {
   }
 
   async getProfileById(userId: string, profileId: string) {
-    const viewer = await this.requireEligibleProfile(userId);
+    await this.assertCanBrowse(userId);
     const profile = await this.findlove.findProfileById(profileId);
     if (!profile || profile.isHidden) {
       throw AppError.notFound("That Love profile");
     }
-    if (profile.country !== viewer.country)
-      throw AppError.notFound("That Love profile");
-    await this.assertEligible(profile.userId);
+    await this.assertVerified(profile.userId);
     return this.present(profile);
   }
 
@@ -367,10 +365,8 @@ export class FindLoveService {
       maxAge?: number | undefined;
     },
   ) {
-    const profile = await this.requireEligibleProfile(userId);
-    if (profile.isHidden) {
-      throw AppError.forbidden("Unhide your Love profile to browse");
-    }
+    await this.assertCanBrowse(userId);
+    const profile = await this.findlove.getProfile(userId);
     if (
       input.minAge !== undefined &&
       input.maxAge !== undefined &&
@@ -378,14 +374,11 @@ export class FindLoveService {
     ) {
       throw AppError.validation({ minAge: ["minAge must be below maxAge"] });
     }
-    await this.findlove.touchProfile(profile.id, this.clock.now());
+    if (profile) await this.findlove.touchProfile(profile.id, this.clock.now());
     const { items, total } = await this.findlove.discover({
       requesterId: userId,
-      requesterGender: profile.gender,
-      requesterInterestedIn: profile.interestedIn,
       skip: (input.page - 1) * input.limit,
       take: input.limit,
-      country: profile.country,
       city: input.city,
       gender: input.gender,
       minAge: input.minAge,
@@ -408,20 +401,17 @@ export class FindLoveService {
     if (!target || target.isHidden) {
       throw AppError.notFound("That Love profile");
     }
-    if (profile.country !== target.country)
-      throw AppError.notFound("That Love profile");
     const actorAccess = await this.assertEligible(userId);
-    const targetAccess = await this.assertEligible(target.userId);
+    const targetAccess = await this.assertVerified(target.userId);
     const permissions =
-      (actorAccess.subscription!
-        .permissionsSnapshot as unknown as Permissions | null) ??
+      (actorAccess.subscription?.permissionsSnapshot as unknown as Permissions | null) ??
       defaultPermissions();
     const actorTier =
-      actorAccess.subscription!.accountType === "PRIVATE"
+      (actorAccess.subscription?.accountType ?? actorAccess.user?.findLoveProfileType) === "PRIVATE"
         ? "private"
         : "public";
     const targetTier =
-      targetAccess.subscription!.accountType === "PRIVATE"
+      (targetAccess.subscription?.accountType ?? targetAccess.user?.findLoveProfileType) === "PRIVATE"
         ? "private"
         : "public";
     if (!permissions[actorTier][targetTier])
@@ -470,20 +460,17 @@ export class FindLoveService {
     if (!target || target.isHidden) {
       throw AppError.notFound("That Love profile");
     }
-    if (profile.country !== target.country)
-      throw AppError.notFound("That Love profile");
     const actorAccess = await this.assertEligible(userId);
-    const targetAccess = await this.assertEligible(target.userId);
+    const targetAccess = await this.assertVerified(target.userId);
     const permissions =
-      (actorAccess.subscription!
-        .permissionsSnapshot as unknown as Permissions | null) ??
+      (actorAccess.subscription?.permissionsSnapshot as unknown as Permissions | null) ??
       defaultPermissions();
     const actorTier =
-      actorAccess.subscription!.accountType === "PRIVATE"
+      (actorAccess.subscription?.accountType ?? actorAccess.user?.findLoveProfileType) === "PRIVATE"
         ? "private"
         : "public";
     const targetTier =
-      targetAccess.subscription!.accountType === "PRIVATE"
+      (targetAccess.subscription?.accountType ?? targetAccess.user?.findLoveProfileType) === "PRIVATE"
         ? "private"
         : "public";
     if (!permissions[actorTier][targetTier])
@@ -582,9 +569,20 @@ export class FindLoveService {
     return { connection: this.presentConnection(row, profile.id) };
   }
 
-  private async assertEligible(userId: string) {
-    let facts = await this.findlove.accessFacts(userId, this.clock.now());
-    if (facts.user?.status !== "ACTIVE")
+  private async assertCanBrowse(userId: string) {
+    const facts = await this.findlove.accessFacts(userId, this.clock.now());
+    if (facts.user?.status !== "ACTIVE" || facts.user.deletedAt) {
+      throw AppError.forbidden("This account is not active");
+    }
+    if (facts.verification?.dateOfBirth && !adult(
+      facts.verification.dateOfBirth.toISOString().slice(0, 10), this.clock.nowMs(),
+    )) throw AppError.forbidden("FindLove is for adults 18 and older");
+    return facts;
+  }
+
+  private async assertVerified(userId: string) {
+    const facts = await this.findlove.accessFacts(userId, this.clock.now());
+    if (facts.user?.status !== "ACTIVE" || facts.user.deletedAt)
       throw AppError.forbidden("This account is not active");
     if (
       facts.verification?.status !== "VERIFIED" ||
@@ -595,25 +593,15 @@ export class FindLoveService {
       )
     )
       throw AppError.forbidden("Verified adult eligibility is required");
-    if (
-      !facts.subscription &&
-      this.env.FINDLOVE_MEMBERSHIP_AUTO_APPROVE &&
-      this.env.NODE_ENV !== "production"
-    ) {
-      // DEV ONLY: grant a default membership instead of requiring a real
-      // payment, so discover/connections/chat can be exercised end to end.
-      await this.findlove.grantDevMembership(
-        userId,
-        (facts.user.findLoveProfileType) ??
-          "PUBLIC",
-        this.clock.now(),
-      );
-      facts = await this.findlove.accessFacts(userId, this.clock.now());
-    }
-    if (!facts.subscription)
-      throw AppError.forbidden("An active membership is required");
     return facts;
   }
+
+  private async assertEligible(userId: string) {
+    const facts = await this.assertVerified(userId);
+    if (facts.user?.findLoveProfileType === "PRIVATE" && !facts.subscription) throw AppError.forbidden("An active membership is required for Private accounts");
+    return facts;
+  }
+
   private async requireEligibleProfile(userId: string) {
     await this.assertEligible(userId);
     return this.requireProfile(userId);

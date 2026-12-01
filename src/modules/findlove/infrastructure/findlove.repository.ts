@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import type {
   AgeDocumentType,
   AgeVerification,
@@ -10,7 +11,6 @@ import type {
   LoveInterestedIn,
   LoveProfile,
   LoveRelationshipGoal,
-  Prisma,
   ServiceSubscription,
 } from "@prisma/client";
 
@@ -99,7 +99,7 @@ export class FindLoveRepository {
   ): Promise<AgeVerification | null> {
     return this.prisma.ageVerification.findFirst({
       where: { userId },
-      orderBy: { submittedAt: "desc" },
+      orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
     });
   }
 
@@ -319,8 +319,6 @@ export class FindLoveRepository {
 
   async discover(input: {
     requesterId: string;
-    requesterGender: LoveGender;
-    requesterInterestedIn: LoveInterestedIn;
     skip: number;
     take: number;
     country?: string | undefined;
@@ -330,51 +328,38 @@ export class FindLoveRepository {
     maxAge?: number | undefined;
   }): Promise<{ items: LoveProfileWithPhotos[]; total: number }> {
     const now = this.clock.now();
-    const targetGenders =
-      input.requesterInterestedIn === "WOMEN"
-        ? (["WOMAN"] as LoveGender[])
-        : input.requesterInterestedIn === "MEN"
-          ? (["MAN"] as LoveGender[])
-          : (["MAN", "WOMAN", "PREFER_NOT_TO_SAY"] as LoveGender[]);
-    const targetInterestedIn: LoveInterestedIn[] =
-      input.requesterGender === "MAN"
-        ? ["MEN", "EVERYONE"]
-        : input.requesterGender === "WOMAN"
-          ? ["WOMEN", "EVERYONE"]
-          : ["WOMEN", "MEN", "EVERYONE"];
-
-    const where: Prisma.LoveProfileWhereInput = {
-      userId: { not: input.requesterId },
-      user: { status: "ACTIVE", deletedAt: null },
-      isHidden: false,
-      gender: input.gender ?? { in: targetGenders },
-      interestedIn: { in: targetInterestedIn },
-      ...(input.country ? { country: input.country } : {}),
-      ...(input.city ? { city: input.city } : {}),
-      ...(input.minAge || input.maxAge
-        ? {
-            dateOfBirth: {
-              ...(input.maxAge ? { gte: dateYearsAgo(now, input.maxAge) } : {}),
-              ...(input.minAge ? { lte: dateYearsAgo(now, input.minAge) } : {}),
-            },
-          }
-        : {}),
-    };
-    const [items, total] = await Promise.all([
-      this.prisma.loveProfile.findMany({
-        where,
-        include: {
-          photos: {
-            where: { moderationStatus: "approved" },
-            orderBy: { position: "asc" },
-          },
-        },
-        orderBy: [{ lastActiveAt: "desc" }, { createdAt: "desc" }],
-        skip: input.skip,
-        take: input.take,
-      }),
-      this.prisma.loveProfile.count({ where }),
+    const cutoff = dateYearsAgo(now, 18);
+    const conditions = [
+      Prisma.sql`p.user_id <> ${input.requesterId}::uuid`,
+      Prisma.sql`u.status = 'ACTIVE' AND u.deleted_at IS NULL AND p.is_hidden = false`,
+      Prisma.sql`v.status = 'VERIFIED' AND v.date_of_birth <= ${cutoff}::date`,
+    ];
+    if (input.city) conditions.push(Prisma.sql`p.city = ${input.city}`);
+    if (input.gender) conditions.push(Prisma.sql`p.gender::text = ${input.gender}`);
+    if (input.minAge) conditions.push(Prisma.sql`p.date_of_birth <= ${dateYearsAgo(now, input.minAge)}::date`);
+    if (input.maxAge) conditions.push(Prisma.sql`p.date_of_birth >= ${dateYearsAgo(now, input.maxAge)}::date`);
+    const from = Prisma.sql`
+      FROM love_profiles p JOIN users u ON u.id = p.user_id
+      JOIN LATERAL (
+        SELECT status, date_of_birth FROM age_verifications
+        WHERE user_id = p.user_id ORDER BY submitted_at DESC, id DESC LIMIT 1
+      ) v ON true
+      WHERE ${Prisma.join(conditions, " AND ")}
+    `;
+    const [ids, counts] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT p.id ${from} ORDER BY p.last_active_at DESC NULLS FIRST, p.created_at DESC, p.id
+        LIMIT ${input.take} OFFSET ${input.skip}
+      `),
+      this.prisma.$queryRaw<Array<{ total: number }>>(Prisma.sql`SELECT count(*)::int AS total ${from}`),
     ]);
+    const rows = ids.length ? await this.prisma.loveProfile.findMany({
+      where: { id: { in: ids.map(row => row.id) } },
+      include: { photos: { where: { moderationStatus: "approved" }, orderBy: { position: "asc" } } },
+    }) : [];
+    const byId = new Map(rows.map(row => [row.id, row]));
+    const items = ids.flatMap(row => { const profile = byId.get(row.id); return profile ? [profile] : []; });
+    const total = counts[0]?.total ?? 0;
     return { items, total };
   }
 

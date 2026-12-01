@@ -1,3 +1,4 @@
+
 import {
   Body,
   Controller,
@@ -7,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -20,7 +22,7 @@ import { AppError } from "../../../common/errors/app-error.js";
 import { zodPipe } from "../../../common/pipes/zod-validation.pipe.js";
 import { CurrentUserId, JwtAuthGuard } from "../../identity/index.js";
 import { ChatService } from "../application/chat.service.js";
-import { CONTACT_SYNC_MAX } from "../domain/chat.js";
+import { MESSAGE_REACTIONS, CONTACT_SYNC_MAX } from "../domain/chat.js";
 
 interface ChatUploadedFile {
   fieldname: string;
@@ -506,6 +508,15 @@ export class ChatController {
     @Req() req: FastifyRequest,
   ) {
     return this.chat.addAttachment(userId, id, await parseAttachment(req));
+  }
+
+  @Put("messages/:id/reaction")
+  reactToMessage(
+    @CurrentUserId() userId: string,
+    @Param("id", zodPipe(idSchema)) id: string,
+    @Body(zodPipe(z.object({ emoji: z.enum(MESSAGE_REACTIONS).nullable() }))) body: { emoji: typeof MESSAGE_REACTIONS[number] | null },
+  ) {
+    return this.chat.reactToMessage(userId, id, body.emoji);
   }
 
   @Patch("messages/:id")

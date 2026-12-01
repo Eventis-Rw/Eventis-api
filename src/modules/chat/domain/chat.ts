@@ -190,7 +190,10 @@ export interface PollRecord {
   options: PollOptionRecord[];
 }
 
+export const MESSAGE_REACTIONS = ["❤️", "👍", "😂", "😮", "😢", "🙏"] as const;
+
 export interface MessageRecord {
+  reactions?: Array<{ userId: string; emoji: string }>;
   id: string;
   conversationId: string;
   senderId: string;

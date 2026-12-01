@@ -14,6 +14,7 @@ import type {
 } from "@prisma/client";
 
 import { PrismaService } from "../../../infrastructure/database/prisma.service.js";
+import { adult } from "../../findlove/domain/admin-membership.js";
 import type {
   AttachmentRecord,
   CallRecord,
@@ -51,6 +52,7 @@ const conversationInclude = {
 } as const;
 
 const messageInclude = {
+  reactions: { select: { userId: true, emoji: true }, orderBy: { userId: "asc" } },
   attachments: true,
   receipts: true,
   poll: { include: { options: { include: { votes: true }, orderBy: { position: "asc" } } } },
@@ -922,6 +924,27 @@ export class ChatRepository {
     return rows.map(toMessage).reverse();
   }
 
+  async setMessageReaction(messageId: string, userId: string, emoji: string | null) {
+    return this.prisma.$transaction(async tx => {
+      // Serialize reactions with message deletion and other reaction changes.
+      const rows = await tx.$queryRaw<Array<{ deletedAt: Date | null }>>`
+        SELECT deleted_at AS "deletedAt" FROM messages WHERE id = ${messageId}::uuid FOR UPDATE
+      `;
+      if (!rows[0] || rows[0].deletedAt) return null;
+      if (emoji === null) {
+        await tx.messageReaction.deleteMany({ where: { messageId, userId } });
+      } else {
+        await tx.messageReaction.upsert({
+          where: { messageId_userId: { messageId, userId } },
+          create: { messageId, userId, emoji }, update: { emoji },
+        });
+      }
+      return tx.messageReaction.findMany({
+        where: { messageId }, select: { userId: true, emoji: true }, orderBy: { userId: "asc" },
+      });
+    });
+  }
+
   async updateMessage(input: {
     id: string;
     content?: string | null;
@@ -1192,6 +1215,9 @@ export class ChatRepository {
           select: {
             id: true,
             findLoveProfileType: true,
+            status: true,
+            deletedAt: true,
+            ageVerifications: input.service === "FINDLOVE" ? { take: 1, orderBy: [{ submittedAt: "desc" }, { id: "desc" }], select: { status: true, dateOfBirth: true } } : false,
             loveProfile: { select: { country: true } },
           },
         }),
@@ -1208,6 +1234,15 @@ export class ChatRepository {
           : Promise.resolve(null),
       ]);
     const byId = new Map(users.map((user) => [user.id, user]));
+    const canInteract = (userId: string, subscription: typeof actorSub) => {
+      if (input.service !== "FINDLOVE") return subscription !== null;
+      const user = byId.get(userId);
+      const verification = user?.ageVerifications[0];
+      return user?.status === "ACTIVE" && !user.deletedAt &&
+        verification?.status === "VERIFIED" && !!verification.dateOfBirth &&
+        adult(verification.dateOfBirth.toISOString().slice(0, 10), input.now.getTime()) &&
+        (user.findLoveProfileType === "PUBLIC" || subscription !== null);
+    };
     const actorUser = byId.get(input.actorId);
     const peerUser = input.peerId ? byId.get(input.peerId) : undefined;
     return {
@@ -1225,13 +1260,13 @@ export class ChatRepository {
               )[actorSub.accountType === "PRIVATE" ? "private" : "public"],
             }
           : {}),
-        hasEligibleSubscription: actorSub !== null,
+        hasEligibleSubscription: canInteract(input.actorId, actorSub),
         hasPublishingPayment: false,
       },
       peer: {
         profileType: peerSub?.accountType ?? "PUBLIC",
         country: peerUser?.loveProfile?.country ?? "",
-        hasEligibleSubscription: peerSub !== null,
+        hasEligibleSubscription: !!input.peerId && canInteract(input.peerId, peerSub),
         hasPublishingPayment: false,
       },
       connection,
@@ -1355,13 +1390,44 @@ export class ChatRepository {
 
   private async findConnectionFacts(
     input: {
+      service: MessagingService;
       conversationId: string | null;
       actorId: string;
       peerId: string | null;
     },
     _now: Date,
   ): Promise<ConnectionFacts | null> {
-    const row = input.conversationId
+    const loveConnection = input.service === "FINDLOVE" && (input.conversationId || input.peerId)
+      ? await this.prisma.loveConnection.findFirst({
+          where: input.conversationId
+            ? { conversationId: input.conversationId }
+            : {
+                OR: [
+                  { fromProfile: { userId: input.actorId }, toProfile: { userId: input.peerId! } },
+                  { fromProfile: { userId: input.peerId! }, toProfile: { userId: input.actorId } },
+                ],
+              },
+          include: {
+            fromProfile: { select: { userId: true } },
+            toProfile: { select: { userId: true } },
+          },
+          orderBy: { createdAt: "desc" },
+        })
+      : null;
+    const loveStatuses = {
+      PENDING: "PENDING",
+      ACCEPTED: "ACCEPTED",
+      DECLINED: "REJECTED",
+      CANCELLED: "CANCELLED",
+      REMOVED: "CANCELLED",
+    } as const;
+    const row = loveConnection
+      ? {
+          status: loveStatuses[loveConnection.status],
+          requesterId: loveConnection.fromProfile.userId,
+          recipientId: loveConnection.toProfile.userId,
+        }
+      : input.conversationId
       ? await this.prisma.connectionRequest.findUnique({
           where: { conversationId: input.conversationId },
         })
@@ -1552,6 +1618,7 @@ function toMessage(row: MessageRow): MessageRecord {
     updatedAt: row.updatedAt,
     editedAt: row.editedAt,
     deletedAt: row.deletedAt,
+    reactions: row.deletedAt ? [] : row.reactions,
     attachments: row.attachments.map(toAttachment),
     receipts: row.receipts.map(toReceipt),
     poll: row.poll ? toPoll(row.poll) : null,

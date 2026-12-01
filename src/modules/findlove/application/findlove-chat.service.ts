@@ -5,6 +5,7 @@ import type { Message } from "@prisma/client";
 import { Clock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
 import { StorageService } from "../../../infrastructure/storage/storage.service.js";
+import { adult } from "../domain/admin-membership.js";
 import {
   type ChatConnection,
   FindLoveChatRepository,
@@ -144,15 +145,23 @@ export class FindLoveChatService {
   }
 
   private async requireProfile(userId: string) {
+    const facts = await this.profiles.accessFacts(userId, this.clock.now());
+    if (facts.user?.status !== "ACTIVE" || facts.user.deletedAt ||
+        facts.verification?.status !== "VERIFIED" || !facts.verification.dateOfBirth ||
+        !adult(facts.verification.dateOfBirth.toISOString().slice(0, 10), this.clock.nowMs())) {
+      throw AppError.forbidden("Verified adult eligibility is required");
+    }
+    if (facts.user.findLoveProfileType === "PRIVATE" && !facts.subscription) throw AppError.forbidden("An active membership is required for Private accounts");
     const profile = await this.profiles.getProfile(userId);
     if (!profile) throw AppError.notFound("Your Love profile");
     return profile;
   }
 
-  private presentMessage(message: Pick<Message, "id" | "clientMessageId" | "senderId" | "content" | "createdAt">, viewerId: string) {
+  private presentMessage(message: Pick<Message, "id" | "clientMessageId" | "senderId" | "content" | "createdAt"> & { reactions?: Array<{ userId: string; emoji: string }> }, viewerId: string) {
     return {
       id: message.id,
       clientMessageId: message.clientMessageId,
+      reactions: message.reactions ?? [],
       kind: "text" as const,
       text: message.content ?? "",
       own: message.senderId === viewerId,

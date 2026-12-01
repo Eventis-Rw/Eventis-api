@@ -108,13 +108,14 @@ export class FindLoveChatRepository {
     conversationId: string;
     before?: Date | undefined;
     limit: number;
-  }): Promise<Message[]> {
+  }) {
     const rows = await this.prisma.message.findMany({
       where: {
         conversationId: input.conversationId,
         deletedAt: null,
         ...(input.before ? { createdAt: { lt: input.before } } : {}),
       },
+      include: { reactions: { select: { userId: true, emoji: true } } },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: input.limit,
     });
