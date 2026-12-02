@@ -17,6 +17,7 @@ import { AllExceptionsFilter } from "./common/filters/all-exceptions.filter.js";
 import { ENV, type Env } from "./config/env.js";
 import {
   assertSupportedRuntime,
+  preferIpv4Dns,
   runtimeName,
   runtimeVersion,
 } from "./infrastructure/runtime/runtime.js";
@@ -25,6 +26,7 @@ import { openApiDocument } from "./openapi.js";
 
 async function bootstrap(): Promise<void> {
   assertSupportedRuntime();
+  preferIpv4Dns();
 
   const adapter = new FastifyAdapter({
     trustProxy: true,

@@ -1,4 +1,19 @@
+import dns from "node:dns";
+
 export type RuntimeName = "bun" | "node";
+
+/**
+ * Prefers IPv4 for DNS lookups. Some networks have a broken or slow IPv6
+ * path (e.g. a blackholed route) while IPv4 works fine; without this,
+ * outbound calls (Brevo, etc.) can hang until they time out on IPv6 first.
+ */
+export function preferIpv4Dns(): void {
+  try {
+    dns.setDefaultResultOrder("ipv4first");
+  } catch {
+    // Older Bun versions may not implement this API; safe to ignore.
+  }
+}
 
 export function runtimeName(): RuntimeName {
   return typeof globalThis.Bun === "undefined" ? "node" : "bun";

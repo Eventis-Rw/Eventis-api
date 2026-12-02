@@ -8,6 +8,7 @@ import { ENV, type Env } from "./config/env.js";
 import { EMAIL_PROVIDER, type EmailProvider } from "./infrastructure/email/email-provider.js";
 import { startEmailWorker } from "./infrastructure/email/email-queue.js";
 import {
+  preferIpv4Dns,
   runtimeName,
   runtimeVersion,
 } from "./infrastructure/runtime/runtime.js";
@@ -16,6 +17,7 @@ import { AccountPurgeService } from "./modules/settings/index.js";
 
 
 async function bootstrap(): Promise<void> {
+  preferIpv4Dns();
   const app = await NestFactory.createApplicationContext(AppModule, {
     bufferLogs: true,
   });

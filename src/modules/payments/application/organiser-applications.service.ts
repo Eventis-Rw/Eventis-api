@@ -182,7 +182,7 @@ export class OrganiserApplicationsService {
           decision,
           rejectionReason: decision === "REJECTED" ? rejectionReason ?? null : null,
         });
-        void this.notify({ to: user.email, subject: email.subject, html: email.htmlContent, text: email.textContent });
+        await this.notify({ to: user.email, subject: email.subject, html: email.htmlContent, text: email.textContent });
       }
     }
     return result.app;

@@ -2,7 +2,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { extname } from "node:path";
 
 import { ERROR_CODES } from "@eventis/contracts";
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Logger } from "@nestjs/common";
 
 import { Clock } from "../../common/clock.js";
 import { AppError } from "../../common/errors/app-error.js";
@@ -59,6 +59,8 @@ export const ALLOWED_CHAT_MIMES = [
 
 @Injectable()
 export class StorageService {
+  private readonly logger = new Logger(StorageService.name);
+
   constructor(
     @Inject(ENV) private readonly env: Env,
     private readonly clock: Clock,
@@ -379,6 +381,17 @@ export class StorageService {
       return value.includes("res.cloudinary.com/");
     }
 
+  /** Cloudinary must answer within this window per attempt, or the attempt fails fast
+   * and (for non-video uploads) gets retried — same reasoning as BrevoEmailProvider:
+   * on a flaky connection, more, shorter attempts beat one long one. A good connection
+   * to Cloudinary responds in 1-6s even for several hundred KB, so 15s per attempt is
+   * already generous; a bad/stuck connection attempt is abandoned for a fresh one
+   * rather than waited out. Video is given a longer single-attempt window since files
+   * up to MAX_STATUS_VIDEO_SIZE take genuinely longer to transfer and a partial upload
+   * can't usefully resume on retry. */
+  private static readonly UPLOAD_ATTEMPT_TIMEOUT_MS = 15_000;
+  private static readonly VIDEO_UPLOAD_TIMEOUT_MS = 90_000;
+
   private async uploadToCloudinary(
       key: string,
       data: Buffer,
@@ -395,40 +408,69 @@ export class StorageService {
       const signature = createHash("sha1")
         .update(`folder=${folder}&public_id=${publicId}&timestamp=${timestamp}${apiSecret}`)
         .digest("hex");
-      const form = new FormData();
-      form.append("file", new Blob([data], { type: contentType }), publicId);
-      form.append("api_key", apiKey);
-      form.append("timestamp", timestamp);
-      form.append("folder", folder);
-      form.append("public_id", publicId);
-      form.append("signature", signature);
 
-      const response = await fetch(
-        `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/${resourceType}/upload`,
-        { method: "POST", body: form, signal: AbortSignal.timeout(60_000) },
-      );
-      if (!response.ok) {
-        let details = "";
+      const attempts = resourceType === "video" ? 1 : 3;
+      const timeoutMs =
+        resourceType === "video"
+          ? StorageService.VIDEO_UPLOAD_TIMEOUT_MS
+          : StorageService.UPLOAD_ATTEMPT_TIMEOUT_MS;
+
+      let lastError: unknown;
+      for (let attempt = 1; attempt <= attempts; attempt++) {
         try {
-          const payload = (await response.json()) as { error?: { message?: unknown } };
-          if (typeof payload.error?.message === "string") details = `: ${payload.error.message}`;
-        } catch {
-          // Keep the HTTP status when Cloudinary returns a non-JSON error.
+          const form = new FormData();
+          form.append("file", new Blob([data], { type: contentType }), publicId);
+          form.append("api_key", apiKey);
+          form.append("timestamp", timestamp);
+          form.append("folder", folder);
+          form.append("public_id", publicId);
+          form.append("signature", signature);
+
+          const response = await fetch(
+            `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/${resourceType}/upload`,
+            { method: "POST", body: form, signal: AbortSignal.timeout(timeoutMs) },
+          );
+          if (!response.ok) {
+            let details = "";
+            try {
+              const payload = (await response.json()) as { error?: { message?: unknown } };
+              if (typeof payload.error?.message === "string") details = `: ${payload.error.message}`;
+            } catch {
+              // Keep the HTTP status when Cloudinary returns a non-JSON error.
+            }
+            throw new AppError(
+              ERROR_CODES.INTERNAL_ERROR,
+              "Cloudinary could not save this image. Try another supported image or contact Eventis support.",
+              502,
+              { internal: { status: response.status, details } },
+            );
+          }
+          const payload = (await response.json()) as { secure_url?: unknown };
+          if (typeof payload.secure_url !== "string" || !payload.secure_url) {
+            throw new Error("Cloudinary image upload returned no secure URL");
+          }
+          return deliverAsJpeg && resourceType === "image"
+            ? payload.secure_url.replace("/image/upload/", "/image/upload/f_jpg,q_auto/")
+            : payload.secure_url;
+        } catch (error) {
+          lastError = error;
+          const timedOut = error instanceof Error && error.name === "TimeoutError";
+          this.logger.warn(
+            { err: error, resourceType, attempt, attempts, timedOut },
+            "Cloudinary upload attempt failed",
+          );
+          // A deliberate 502 from Cloudinary itself (bad file, quota, etc.) won't
+          // succeed on retry; only a transport-level failure (timeout/network) is.
+          if (error instanceof AppError || attempt >= attempts) break;
         }
-        throw new AppError(
-          ERROR_CODES.INTERNAL_ERROR,
-          "Cloudinary could not save this image. Try another supported image or contact Eventis support.",
-          502,
-          { internal: { status: response.status, details } },
-        );
       }
-      const payload = (await response.json()) as { secure_url?: unknown };
-      if (typeof payload.secure_url !== "string" || !payload.secure_url) {
-        throw new Error("Cloudinary image upload returned no secure URL");
-      }
-      return deliverAsJpeg && resourceType === "image"
-        ? payload.secure_url.replace("/image/upload/", "/image/upload/f_jpg,q_auto/")
-        : payload.secure_url;
+      if (lastError instanceof AppError) throw lastError;
+      throw new AppError(
+        ERROR_CODES.INTERNAL_ERROR,
+        "Cloudinary could not save this image. Check your connection and try again.",
+        502,
+        { cause: lastError, internal: { provider: "cloudinary" } },
+      );
     }
 
   private async deleteCloudinaryFile(url: string): Promise<void> {

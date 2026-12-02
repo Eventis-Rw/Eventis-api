@@ -184,7 +184,7 @@ export class ManualPaymentsService {
         amountLabel: money(amountMinor, currency),
         reference: submission.reference,
       });
-      void this.notify({ to: user.email, subject: email.subject, html: email.htmlContent, text: email.textContent });
+      await this.notify({ to: user.email, subject: email.subject, html: email.htmlContent, text: email.textContent });
     }
 
     return submission;
@@ -341,12 +341,12 @@ export class ManualPaymentsService {
         verifiedAtIso: now.toISOString(),
         isOrganiser: submission.platform === "ORGANISER",
       });
-      void this.notify({ to: submission.user.email, subject: email.subject, html: email.htmlContent, text: email.textContent });
+      await this.notify({ to: submission.user.email, subject: email.subject, html: email.htmlContent, text: email.textContent });
     }
 
     if (appInReview && submission.user.email) {
       const reviewEmail = buildOrganiserApplicationInReviewEmail();
-      void this.notify({ to: submission.user.email, subject: reviewEmail.subject, html: reviewEmail.htmlContent, text: reviewEmail.textContent });
+      await this.notify({ to: submission.user.email, subject: reviewEmail.subject, html: reviewEmail.htmlContent, text: reviewEmail.textContent });
     }
 
     return resolved;
@@ -386,7 +386,7 @@ export class ManualPaymentsService {
         reference: resolved.reference,
         rejectionReason,
       });
-      void this.notify({ to: submission.user.email, subject: email.subject, html: email.htmlContent, text: email.textContent });
+      await this.notify({ to: submission.user.email, subject: email.subject, html: email.htmlContent, text: email.textContent });
     }
 
     return resolved;
