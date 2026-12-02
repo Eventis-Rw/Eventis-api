@@ -137,7 +137,10 @@ export class AlternativeAuthService {
             fromEmail: senderEmail,
             fromName: senderName,
           },
-          { attempts: 2, delayMs: 300 },
+          // 3 short attempts (5s each, see BrevoEmailProvider) fit the same
+          // total budget as 2 long ones did, but give a flaky connection
+          // more chances to catch a working moment.
+          { attempts: 3, delayMs: 400 },
         );
       } catch (error) {
         this.logger.error({ err: error }, "Email sign-in code delivery failed");

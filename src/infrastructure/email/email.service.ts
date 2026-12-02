@@ -48,7 +48,9 @@ export class EmailService {
       } catch (err) {
         lastError = err;
         this.logger.warn(
-          { err, to: input.to, subject: input.subject, attempt, attempts },
+          // Subject is deliberately omitted: some callers (e.g. OTP emails)
+          // embed the verification code as the subject's leading digits.
+          { err, to: input.to, attempt, attempts },
           "Email send attempt failed",
         );
         if (attempt < attempts) await delay(delayMs);
