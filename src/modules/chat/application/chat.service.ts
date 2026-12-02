@@ -41,6 +41,7 @@ import type {
   ConversationStatus,
   ConversationType,
   MessageRecord,
+  StoryReplySnapshot,
   MessageType,
   ParticipantRole,
   ParticipantStatus,
@@ -167,8 +168,7 @@ export class ChatService {
           {
             phone: contact.phoneNumber,
             contactUserId: matched?.id ?? null,
-            firstName:
-              matched?.firstName ?? fallback.firstName ?? "Contact",
+            firstName: matched?.firstName ?? fallback.firstName ?? "Contact",
             lastName: matched?.lastName ?? fallback.lastName,
           },
         ];
@@ -187,18 +187,22 @@ export class ChatService {
           phoneNumber: contact.phoneNumber ?? contact.originalPhoneNumber,
           isRegistered: profile !== null,
           userId: profile?.id ?? null,
-          action: profile && !isSelf
-            ? ("MESSAGE" as const)
-            : contact.phoneNumber && !isSelf
-              ? ("INVITE" as const)
-              : ("INVALID" as const),
+          action:
+            profile && !isSelf
+              ? ("MESSAGE" as const)
+              : contact.phoneNumber && !isSelf
+                ? ("INVITE" as const)
+                : ("INVALID" as const),
           profile,
         };
       }),
     };
   }
 
-  async searchUsers(userId: string, input: { query: string; page: number; limit: number }) {
+  async searchUsers(
+    userId: string,
+    input: { query: string; page: number; limit: number },
+  ) {
     this.rateLimiter.consume(
       `user-search:${userId}`,
       this.clock.now(),
@@ -207,7 +211,9 @@ export class ChatService {
     );
     const query = input.query.trim().replace(/^@+/, "");
     if (query.length === 1) {
-      throw AppError.validation({ query: ["Search with at least 2 characters"] });
+      throw AppError.validation({
+        query: ["Search with at least 2 characters"],
+      });
     }
     return this.users.searchByUsername({ ...input, query, viewerId: userId });
   }
@@ -258,15 +264,14 @@ export class ChatService {
       });
     }
     const service = input.service ?? DEFAULT_MESSAGING_SERVICE;
-    const peerId = type === "DIRECT" ? requested[0]! : requested[0] ?? null;
+    const peerId = type === "DIRECT" ? requested[0]! : (requested[0] ?? null);
     const pairKey =
       type === "DIRECT" ? directPairKey(service, userId, peerId!) : null;
     if (pairKey) {
       const existing = await this.chat.findDirectByPairKey(pairKey);
       if (existing) return this.presentConversation(existing);
     }
-    const contextId =
-      service === "EVENTIS" ? (input.contextId ?? null) : null;
+    const contextId = service === "EVENTIS" ? (input.contextId ?? null) : null;
     await this.assertCanStart({
       service,
       source: "CONVERSATION",
@@ -367,19 +372,27 @@ export class ChatService {
 
   async joinGroup(userId: string, conversationId: string) {
     const conversation = await this.chat.findConversationById(conversationId);
-    if (!conversation || conversation.type !== "GROUP" || conversation.status !== "ACTIVE") {
+    if (
+      !conversation ||
+      conversation.type !== "GROUP" ||
+      conversation.status !== "ACTIVE"
+    ) {
       throw AppError.notFound("Group");
     }
     if (!conversation.isPublic) {
       throw new PolicyViolationError("GROUP_JOIN_NOT_ALLOWED");
     }
     const existing = conversation.participants.find((p) => p.userId === userId);
-    if (existing?.status === "BANNED") throw new PolicyViolationError("GROUP_BANNED");
-    if (existing?.status === "ACTIVE") throw new PolicyViolationError("ALREADY_MEMBER");
+    if (existing?.status === "BANNED")
+      throw new PolicyViolationError("GROUP_BANNED");
+    if (existing?.status === "ACTIVE")
+      throw new PolicyViolationError("ALREADY_MEMBER");
     if (existing?.status === "PENDING_APPROVAL") {
       return this.presentConversation(conversation);
     }
-    const status = conversation.requiresApproval ? "PENDING_APPROVAL" : "ACTIVE";
+    const status = conversation.requiresApproval
+      ? "PENDING_APPROVAL"
+      : "ACTIVE";
     await this.chat.upsertParticipant({ conversationId, userId, status });
     const updated = await this.chat.findConversationById(conversationId);
     return this.presentConversation(updated!);
@@ -389,13 +402,23 @@ export class ChatService {
     const conversation = await this.chat.findConversationByInviteCode(
       inviteCode.trim().toUpperCase(),
     );
-    if (!conversation || conversation.type !== "GROUP" || conversation.status !== "ACTIVE") {
+    if (
+      !conversation ||
+      conversation.type !== "GROUP" ||
+      conversation.status !== "ACTIVE"
+    ) {
       throw AppError.notFound("Group");
     }
     const existing = conversation.participants.find((p) => p.userId === userId);
-    if (existing?.status === "BANNED") throw new PolicyViolationError("GROUP_BANNED");
-    if (existing?.status === "ACTIVE") throw new PolicyViolationError("ALREADY_MEMBER");
-    await this.chat.upsertParticipant({ conversationId: conversation.id, userId, status: "ACTIVE" });
+    if (existing?.status === "BANNED")
+      throw new PolicyViolationError("GROUP_BANNED");
+    if (existing?.status === "ACTIVE")
+      throw new PolicyViolationError("ALREADY_MEMBER");
+    await this.chat.upsertParticipant({
+      conversationId: conversation.id,
+      userId,
+      status: "ACTIVE",
+    });
     const updated = await this.chat.findConversationById(conversation.id);
     return this.presentConversation(updated!);
   }
@@ -405,7 +428,9 @@ export class ChatService {
     this.requireGroupAdmin(conversation, userId);
     const pending = await this.chat.listPendingRequests(conversationId);
     const profiles = await this.users.byIds(pending.map((p) => p.userId));
-    const profileMap = new Map(profiles.map((p) => [p.id, toChatPublicProfile(p)]));
+    const profileMap = new Map(
+      profiles.map((p) => [p.id, toChatPublicProfile(p)]),
+    );
     return pending.map((p) => ({
       userId: p.userId,
       requestedAt: p.joinedAt.toISOString(),
@@ -413,10 +438,16 @@ export class ChatService {
     }));
   }
 
-  async approveJoinRequest(userId: string, conversationId: string, requestUserId: string) {
+  async approveJoinRequest(
+    userId: string,
+    conversationId: string,
+    requestUserId: string,
+  ) {
     const conversation = await this.requireConversation(userId, conversationId);
     this.requireGroupAdmin(conversation, userId);
-    const request = conversation.participants.find((p) => p.userId === requestUserId);
+    const request = conversation.participants.find(
+      (p) => p.userId === requestUserId,
+    );
     if (!request) throw AppError.notFound("Join request");
     this.assertParticipantTransition(request.status, "ACTIVE");
     await this.chat.setParticipantStatus({
@@ -425,13 +456,21 @@ export class ChatService {
       status: "ACTIVE",
       approvedBy: userId,
     });
-    return this.presentConversation((await this.chat.findConversationById(conversationId))!);
+    return this.presentConversation(
+      (await this.chat.findConversationById(conversationId))!,
+    );
   }
 
-  async rejectJoinRequest(userId: string, conversationId: string, requestUserId: string) {
+  async rejectJoinRequest(
+    userId: string,
+    conversationId: string,
+    requestUserId: string,
+  ) {
     const conversation = await this.requireConversation(userId, conversationId);
     this.requireGroupAdmin(conversation, userId);
-    const request = conversation.participants.find((p) => p.userId === requestUserId);
+    const request = conversation.participants.find(
+      (p) => p.userId === requestUserId,
+    );
     if (!request) throw AppError.notFound("Join request");
     this.assertParticipantTransition(request.status, "REMOVED");
     await this.chat.setParticipantStatus({
@@ -439,45 +478,77 @@ export class ChatService {
       userId: requestUserId,
       status: "REMOVED",
     });
-    return this.presentConversation((await this.chat.findConversationById(conversationId))!);
+    return this.presentConversation(
+      (await this.chat.findConversationById(conversationId))!,
+    );
   }
 
-  async addGroupMembers(userId: string, conversationId: string, userIds: string[]) {
+  async addGroupMembers(
+    userId: string,
+    conversationId: string,
+    userIds: string[],
+  ) {
     const conversation = await this.requireConversation(userId, conversationId);
-    if (conversation.type !== "GROUP") throw AppError.validation({ userIds: ["Not a group"] });
+    if (conversation.type !== "GROUP")
+      throw AppError.validation({ userIds: ["Not a group"] });
     this.requireGroupAdmin(conversation, userId);
     const requested = [...new Set(userIds)].filter((id) => id !== userId);
     const profiles = await this.users.byIds(requested);
     if (profiles.length !== requested.length) {
-      throw AppError.validation({ userIds: ["One or more users are unavailable"] });
+      throw AppError.validation({
+        userIds: ["One or more users are unavailable"],
+      });
     }
     // Each member is an independent row; upsert them concurrently instead of
     // one DB round-trip per member in sequence.
     await Promise.all(
       requested.map(async (memberId) => {
-        const existing = conversation.participants.find((p) => p.userId === memberId);
+        const existing = conversation.participants.find(
+          (p) => p.userId === memberId,
+        );
         if (existing?.status === "BANNED") return;
-        if (existing) this.assertParticipantTransition(existing.status, "ACTIVE");
-        await this.chat.upsertParticipant({ conversationId, userId: memberId, status: "ACTIVE" });
+        if (existing)
+          this.assertParticipantTransition(existing.status, "ACTIVE");
+        await this.chat.upsertParticipant({
+          conversationId,
+          userId: memberId,
+          status: "ACTIVE",
+        });
       }),
     );
-    return this.presentConversation((await this.chat.findConversationById(conversationId))!);
+    return this.presentConversation(
+      (await this.chat.findConversationById(conversationId))!,
+    );
   }
 
-  async removeGroupMember(userId: string, conversationId: string, targetUserId: string) {
+  async removeGroupMember(
+    userId: string,
+    conversationId: string,
+    targetUserId: string,
+  ) {
     const conversation = await this.requireConversation(userId, conversationId);
     const actor = this.requireGroupAdmin(conversation, userId);
-    const target = conversation.participants.find((p) => p.userId === targetUserId);
+    const target = conversation.participants.find(
+      (p) => p.userId === targetUserId,
+    );
     if (!target) throw AppError.notFound("Member");
     if (target.role === "OWNER") {
-      throw AppError.validation({ userId: ["The group owner cannot be removed"] });
+      throw AppError.validation({
+        userId: ["The group owner cannot be removed"],
+      });
     }
     if (target.role === "ADMIN" && actor.role !== "OWNER") {
       throw new PolicyViolationError("NOT_GROUP_ADMIN");
     }
     this.assertParticipantTransition(target.status, "REMOVED");
-    await this.chat.setParticipantStatus({ conversationId, userId: targetUserId, status: "REMOVED" });
-    return this.presentConversation((await this.chat.findConversationById(conversationId))!);
+    await this.chat.setParticipantStatus({
+      conversationId,
+      userId: targetUserId,
+      status: "REMOVED",
+    });
+    return this.presentConversation(
+      (await this.chat.findConversationById(conversationId))!,
+    );
   }
 
   async setGroupMemberBan(
@@ -488,22 +559,36 @@ export class ChatService {
   ) {
     const conversation = await this.requireConversation(userId, conversationId);
     const actor = this.requireGroupAdmin(conversation, userId);
-    const target = conversation.participants.find((p) => p.userId === targetUserId);
+    const target = conversation.participants.find(
+      (p) => p.userId === targetUserId,
+    );
     if (!target) throw AppError.notFound("Member");
     if (target.role === "OWNER") {
-      throw AppError.validation({ userId: ["The group owner cannot be banned"] });
+      throw AppError.validation({
+        userId: ["The group owner cannot be banned"],
+      });
     }
     if (target.role === "ADMIN" && actor.role !== "OWNER") {
       throw new PolicyViolationError("NOT_GROUP_ADMIN");
     }
     if (banned) {
       this.assertParticipantTransition(target.status, "BANNED");
-      await this.chat.setParticipantStatus({ conversationId, userId: targetUserId, status: "BANNED" });
+      await this.chat.setParticipantStatus({
+        conversationId,
+        userId: targetUserId,
+        status: "BANNED",
+      });
     } else {
       this.assertParticipantTransition(target.status, "REMOVED");
-      await this.chat.setParticipantStatus({ conversationId, userId: targetUserId, status: "REMOVED" });
+      await this.chat.setParticipantStatus({
+        conversationId,
+        userId: targetUserId,
+        status: "REMOVED",
+      });
     }
-    return this.presentConversation((await this.chat.findConversationById(conversationId))!);
+    return this.presentConversation(
+      (await this.chat.findConversationById(conversationId))!,
+    );
   }
 
   async setGroupMemberRole(
@@ -519,32 +604,47 @@ export class ChatService {
     if (!actor || actor.role !== "OWNER") {
       throw new PolicyViolationError("NOT_GROUP_ADMIN");
     }
-    const target = conversation.participants.find((p) => p.userId === targetUserId);
-    if (!target || target.status !== "ACTIVE") throw AppError.notFound("Member");
+    const target = conversation.participants.find(
+      (p) => p.userId === targetUserId,
+    );
+    if (!target || target.status !== "ACTIVE")
+      throw AppError.notFound("Member");
     if (target.role === "OWNER") {
-      throw AppError.validation({ userId: ["The group owner's role cannot be changed this way"] });
+      throw AppError.validation({
+        userId: ["The group owner's role cannot be changed this way"],
+      });
     }
     await this.chat.setParticipantRole(conversationId, targetUserId, role);
-    return this.presentConversation((await this.chat.findConversationById(conversationId))!);
+    return this.presentConversation(
+      (await this.chat.findConversationById(conversationId))!,
+    );
   }
 
-  async transferGroupOwnership(userId: string, conversationId: string, toUserId: string) {
+  async transferGroupOwnership(
+    userId: string,
+    conversationId: string,
+    toUserId: string,
+  ) {
     const conversation = await this.requireConversation(userId, conversationId);
     const owner = conversation.participants.find(
       (p) => p.userId === userId && p.status === "ACTIVE",
     );
-    if (!owner || owner.role !== "OWNER") throw new PolicyViolationError("NOT_GROUP_ADMIN");
+    if (!owner || owner.role !== "OWNER")
+      throw new PolicyViolationError("NOT_GROUP_ADMIN");
     const target = conversation.participants.find(
       (p) => p.userId === toUserId && p.status === "ACTIVE",
     );
     if (!target) throw AppError.notFound("Member");
     await this.chat.transferOwnership(conversationId, userId, toUserId);
-    return this.presentConversation((await this.chat.findConversationById(conversationId))!);
+    return this.presentConversation(
+      (await this.chat.findConversationById(conversationId))!,
+    );
   }
 
   async leaveGroup(userId: string, conversationId: string) {
     const conversation = await this.requireConversation(userId, conversationId);
-    if (conversation.type !== "GROUP") throw AppError.validation({ id: ["Not a group"] });
+    if (conversation.type !== "GROUP")
+      throw AppError.validation({ id: ["Not a group"] });
     const self = conversation.participants.find(
       (p) => p.userId === userId && p.status === "ACTIVE",
     )!;
@@ -553,11 +653,23 @@ export class ChatService {
         .filter((p) => p.userId !== userId && p.status === "ACTIVE")
         .sort((a, b) => {
           const rank = (role: typeof a.role) => (role === "ADMIN" ? 0 : 1);
-          return rank(a.role) - rank(b.role) || a.joinedAt.getTime() - b.joinedAt.getTime();
+          return (
+            rank(a.role) - rank(b.role) ||
+            a.joinedAt.getTime() - b.joinedAt.getTime()
+          );
         })[0];
-      if (successor) await this.chat.transferOwnership(conversationId, userId, successor.userId);
+      if (successor)
+        await this.chat.transferOwnership(
+          conversationId,
+          userId,
+          successor.userId,
+        );
     }
-    await this.chat.setParticipantStatus({ conversationId, userId, status: "LEFT" });
+    await this.chat.setParticipantStatus({
+      conversationId,
+      userId,
+      status: "LEFT",
+    });
     return { id: conversationId, left: true };
   }
 
@@ -573,21 +685,28 @@ export class ChatService {
     },
   ) {
     const conversation = await this.requireConversation(userId, conversationId);
-    if (conversation.type !== "GROUP") throw AppError.validation({ id: ["Not a group"] });
+    if (conversation.type !== "GROUP")
+      throw AppError.validation({ id: ["Not a group"] });
     this.requireGroupAdmin(conversation, userId);
     await this.chat.updateGroupSettings({
       conversationId,
-      ...(input.title !== undefined ? { title: input.title.trim() || null } : {}),
+      ...(input.title !== undefined
+        ? { title: input.title.trim() || null }
+        : {}),
       ...(input.description !== undefined
         ? { description: input.description?.trim() || null }
         : {}),
-      ...(input.category !== undefined ? { category: input.category?.trim() || null } : {}),
+      ...(input.category !== undefined
+        ? { category: input.category?.trim() || null }
+        : {}),
       ...(input.isPublic !== undefined ? { isPublic: input.isPublic } : {}),
       ...(input.requiresApproval !== undefined
         ? { requiresApproval: input.requiresApproval }
         : {}),
     });
-    return this.presentConversation((await this.chat.findConversationById(conversationId))!);
+    return this.presentConversation(
+      (await this.chat.findConversationById(conversationId))!,
+    );
   }
 
   async updateGroupAvatar(
@@ -596,13 +715,17 @@ export class ChatService {
     file: { mimetype: string; data: Buffer; filename: string },
   ) {
     const conversation = await this.requireConversation(userId, conversationId);
-    if (conversation.type !== "GROUP") throw AppError.validation({ id: ["Not a group"] });
+    if (conversation.type !== "GROUP")
+      throw AppError.validation({ id: ["Not a group"] });
     this.requireGroupAdmin(conversation, userId);
     const key = await this.storage.uploadGroupAvatar(conversationId, file);
     const previousKey = conversation.avatarKey;
     await this.chat.updateGroupSettings({ conversationId, avatarKey: key });
-    if (previousKey) await this.storage.deleteFile(previousKey).catch(() => undefined);
-    return this.presentConversation((await this.chat.findConversationById(conversationId))!);
+    if (previousKey)
+      await this.storage.deleteFile(previousKey).catch(() => undefined);
+    return this.presentConversation(
+      (await this.chat.findConversationById(conversationId))!,
+    );
   }
 
   // ---------- Admin (Chat Management dashboard) ----------
@@ -633,10 +756,14 @@ export class ChatService {
     const profiles = await this.users.byIds(
       result.items.flatMap((item) => item.participants.map((p) => p.userId)),
     );
-    const profileMap = new Map(profiles.map((p) => [p.id, toChatPublicProfile(p)]));
+    const profileMap = new Map(
+      profiles.map((p) => [p.id, toChatPublicProfile(p)]),
+    );
     return {
       items: result.items.map((item) =>
-        toConversationResponse(item, profileMap, 0, (key) => this.storage.getPublicUrl(key)),
+        toConversationResponse(item, profileMap, 0, (key) =>
+          this.storage.getPublicUrl(key),
+        ),
       ),
       page: input.page,
       limit: input.limit,
@@ -650,8 +777,14 @@ export class ChatService {
     return this.presentConversation(conversation);
   }
 
-  async adminSetConversationStatus(conversationId: string, status: ConversationStatus) {
-    const updated = await this.chat.setConversationStatus(conversationId, status);
+  async adminSetConversationStatus(
+    conversationId: string,
+    status: ConversationStatus,
+  ) {
+    const updated = await this.chat.setConversationStatus(
+      conversationId,
+      status,
+    );
     this.realtime.emitToUsers(
       updated.participants.map((p) => p.userId),
       "chat:conversation:updated",
@@ -663,11 +796,19 @@ export class ChatService {
   async adminRemoveMember(conversationId: string, targetUserId: string) {
     const conversation = await this.chat.findConversationById(conversationId);
     if (!conversation) throw AppError.notFound("Conversation");
-    const target = conversation.participants.find((p) => p.userId === targetUserId);
+    const target = conversation.participants.find(
+      (p) => p.userId === targetUserId,
+    );
     if (!target) throw AppError.notFound("Member");
     this.assertParticipantTransition(target.status, "REMOVED");
-    await this.chat.setParticipantStatus({ conversationId, userId: targetUserId, status: "REMOVED" });
-    return this.presentConversation((await this.chat.findConversationById(conversationId))!);
+    await this.chat.setParticipantStatus({
+      conversationId,
+      userId: targetUserId,
+      status: "REMOVED",
+    });
+    return this.presentConversation(
+      (await this.chat.findConversationById(conversationId))!,
+    );
   }
 
   async adminTransferOwnership(conversationId: string, toUserId: string) {
@@ -678,9 +819,12 @@ export class ChatService {
       (p) => p.userId === toUserId && p.status === "ACTIVE",
     );
     if (!target) throw AppError.notFound("Member");
-    if (owner) await this.chat.transferOwnership(conversationId, owner.userId, toUserId);
+    if (owner)
+      await this.chat.transferOwnership(conversationId, owner.userId, toUserId);
     else await this.chat.setParticipantRole(conversationId, toUserId, "OWNER");
-    return this.presentConversation((await this.chat.findConversationById(conversationId))!);
+    return this.presentConversation(
+      (await this.chat.findConversationById(conversationId))!,
+    );
   }
 
   async listConversations(
@@ -708,7 +852,9 @@ export class ChatService {
     return {
       items: result.items.map((item) =>
         this.withPresence(
-          toConversationResponse(item, profileMap, 0, (key) => this.storage.getPublicUrl(key)),
+          toConversationResponse(item, profileMap, 0, (key) =>
+            this.storage.getPublicUrl(key),
+          ),
         ),
       ),
       page: input.page,
@@ -759,7 +905,9 @@ export class ChatService {
         });
       }
     }
-    const participant = conversation.participants.find(item => item.userId === userId);
+    const participant = conversation.participants.find(
+      (item) => item.userId === userId,
+    );
     let after: Date | undefined;
     if (participant?.clearedBeforeMessageId) {
       const cleared = await this.chat.findMessageById(
@@ -787,6 +935,8 @@ export class ChatService {
     conversationId: string,
     input: {
       content: string;
+      storyReply?:
+        { storyId: string; reaction?: string | undefined } | undefined;
       replyToId?: string | undefined;
       clientMessageId?: string | undefined;
     },
@@ -826,6 +976,43 @@ export class ChatService {
         return toMessageResponse(existing);
       }
     }
+    let storyReply: StoryReplySnapshot | undefined;
+    if (input.storyReply) {
+      const story = await this.chat.findStoryReplyTarget(
+        input.storyReply.storyId,
+      );
+      if (
+        !story ||
+        conversation.type !== "DIRECT" ||
+        conversation.service !== "EVENTIS" ||
+        story.userId === userId ||
+        !conversation.participants.some((p) => p.userId === story.userId)
+      ) {
+        throw AppError.validation({
+          storyReply: ["Story is unavailable in this conversation"],
+        });
+      }
+      storyReply = {
+        storyId: story.id,
+        ownerName:
+          story.organisation?.name ||
+          story.user.displayName ||
+          [story.user.firstName, story.user.lastName]
+            .filter(Boolean)
+            .join(" ") ||
+          "Organiser",
+        mediaType:
+          story.mediaType === "video"
+            ? "video"
+            : story.mediaType === "text"
+              ? "text"
+              : "image",
+        ...(story.mediaUrl ? { mediaUrl: story.mediaUrl } : {}),
+        ...(input.storyReply.reaction
+          ? { reaction: input.storyReply.reaction }
+          : {}),
+      };
+    }
     const recipients = conversation.participants
       .filter((p) => p.userId !== userId)
       .map((p) => p.id);
@@ -837,6 +1024,7 @@ export class ChatService {
         senderId: userId,
         type: "TEXT",
         content: input.content.trim(),
+        ...(storyReply ? { storyReply } : {}),
         replyToId: input.replyToId ?? null,
         clientMessageId: input.clientMessageId ?? null,
         recipientParticipantIds: recipients,
@@ -932,21 +1120,48 @@ export class ChatService {
     return toMessageResponse(updated);
   }
 
-  async reactToMessage(userId: string, messageId: string, emoji: string | null) {
-    if (emoji !== null && !(MESSAGE_REACTIONS as readonly string[]).includes(emoji)) {
+  async reactToMessage(
+    userId: string,
+    messageId: string,
+    emoji: string | null,
+  ) {
+    if (
+      emoji !== null &&
+      !(MESSAGE_REACTIONS as readonly string[]).includes(emoji)
+    ) {
       throw AppError.validation({ emoji: ["Choose a supported reaction"] });
     }
-    this.rateLimiter.consume(`reaction:${userId}`, this.clock.now(), MESSAGE_RATE.max, MESSAGE_RATE.windowMs);
+    this.rateLimiter.consume(
+      `reaction:${userId}`,
+      this.clock.now(),
+      MESSAGE_RATE.max,
+      MESSAGE_RATE.windowMs,
+    );
     const message = await this.chat.findMessageById(messageId);
     if (!message || message.deletedAt) throw AppError.notFound("Message");
-    const conversation = await this.requireConversation(userId, message.conversationId);
+    const conversation = await this.requireConversation(
+      userId,
+      message.conversationId,
+    );
     await this.assertCanSend(userId, conversation);
-    const reactions = await this.chat.setMessageReaction(messageId, userId, emoji);
+    const reactions = await this.chat.setMessageReaction(
+      messageId,
+      userId,
+      emoji,
+    );
     if (!reactions) throw AppError.notFound("Message");
-    const result = { messageId, conversationId: message.conversationId, reactions, service: conversation.service };
+    const result = {
+      messageId,
+      conversationId: message.conversationId,
+      reactions,
+      service: conversation.service,
+    };
     this.realtime.emitToUsers(
-      conversation.participants.filter(p => p.status === "ACTIVE").map(p => p.userId),
-      "chat:message:reactions", result,
+      conversation.participants
+        .filter((p) => p.status === "ACTIVE")
+        .map((p) => p.userId),
+      "chat:message:reactions",
+      result,
     );
     return result;
   }
@@ -1319,8 +1534,7 @@ export class ChatService {
         });
       }
       if (source.attachments.length) {
-        message =
-          (await this.chat.findMessageById(message.id)) ?? message;
+        message = (await this.chat.findMessageById(message.id)) ?? message;
       }
       this.publishMessage(conversation, message);
       forwarded.push(toMessageResponse(message));
@@ -1511,11 +1725,10 @@ export class ChatService {
       type,
       status: "RINGING",
     });
-    this.realtime.emitToUsers(
-      recipientIds,
-      "chat:call:incoming",
-      { ...toCallResponse(call), service: conversation.service },
-    );
+    this.realtime.emitToUsers(recipientIds, "chat:call:incoming", {
+      ...toCallResponse(call),
+      service: conversation.service,
+    });
     void this.notifyIncomingCall(userId, recipientIds, call);
     return toCallResponse(call);
   }
@@ -1572,7 +1785,9 @@ export class ChatService {
     if (turnUrls.length && turnSecret) {
       const expiresAt = Math.floor(this.clock.now().getTime() / 1000) + 3600;
       const username = `${expiresAt}:${userId}`;
-      const credential = createHmac("sha1", turnSecret).update(username).digest("base64");
+      const credential = createHmac("sha1", turnSecret)
+        .update(username)
+        .digest("base64");
       iceServers.push({ urls: turnUrls, username, credential });
       return { iceServers, expiresAt };
     }
@@ -1850,7 +2065,8 @@ export class ChatService {
     if (!conversation) throw AppError.notFound("Conversation");
     if (
       !conversation.participants.some(
-        (participant) => participant.userId === userId && participant.status === "ACTIVE",
+        (participant) =>
+          participant.userId === userId && participant.status === "ACTIVE",
       )
     ) {
       throw AppError.forbidden();
@@ -1859,14 +2075,14 @@ export class ChatService {
   }
 
   /** Like requireConversation, but for group-management actions that require OWNER/ADMIN. */
-  private requireGroupAdmin(
-    conversation: ConversationRecord,
-    userId: string,
-  ) {
+  private requireGroupAdmin(conversation: ConversationRecord, userId: string) {
     const participant = conversation.participants.find(
       (p) => p.userId === userId && p.status === "ACTIVE",
     );
-    if (!participant || (participant.role !== "OWNER" && participant.role !== "ADMIN")) {
+    if (
+      !participant ||
+      (participant.role !== "OWNER" && participant.role !== "ADMIN")
+    ) {
       throw new PolicyViolationError("NOT_GROUP_ADMIN");
     }
     return participant;
@@ -1931,10 +2147,13 @@ export class ChatService {
     return facts;
   }
 
-  private async assertCanSend(userId: string, conversation: ConversationRecord) {
+  private async assertCanSend(
+    userId: string,
+    conversation: ConversationRecord,
+  ) {
     const peerId =
-      conversation.participants.find((item) => item.userId !== userId)?.userId ??
-      userId;
+      conversation.participants.find((item) => item.userId !== userId)
+        ?.userId ?? userId;
     const facts = await this.chat.loadMessagingFacts({
       service: conversation.service,
       actorId: userId,

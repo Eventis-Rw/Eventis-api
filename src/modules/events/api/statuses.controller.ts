@@ -17,6 +17,7 @@ import { Roles } from "../../../common/decorators/roles.decorator.js";
 import { AppError } from "../../../common/errors/app-error.js";
 import {
   AuthGuard,
+  OptionalAuth,
   type AuthenticatedUser,
 } from "../../../common/guards/auth.guard.js";
 import { RolesGuard } from "../../../common/guards/roles.guard.js";
@@ -83,8 +84,9 @@ export class StatusesController {
   }
 
   @Get("feed")
+  @OptionalAuth()
   feed(@CurrentUser() currentUser?: AuthenticatedUser) {
-    return this.statuses.feed(requireUser(currentUser).userId);
+    return this.statuses.feed(currentUser?.userId);
   }
 
   @Get("me")
@@ -106,10 +108,7 @@ export class StatusesController {
     @Param("id") id: string,
     @CurrentUser() currentUser?: AuthenticatedUser,
   ) {
-    return this.statuses.viewers(
-      parseId(id),
-      requireUser(currentUser).userId,
-    );
+    return this.statuses.viewers(parseId(id), requireUser(currentUser).userId);
   }
 
   @Post(":id/views")

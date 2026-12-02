@@ -27,6 +27,7 @@ import type {
   ConversationType,
   InvitationRecord,
   MessageRecord,
+  StoryReplySnapshot,
   MessageType,
   ParticipantRecord,
   ParticipantRole,
@@ -38,7 +39,11 @@ import type {
   ReceiptRecord,
   ReceiptStatus,
 } from "../domain/chat.js";
-import { CONTACT_SYNC_MAX, GROUP_MEMBER_LIMIT, PolicyViolationError } from "../domain/chat.js";
+import {
+  CONTACT_SYNC_MAX,
+  GROUP_MEMBER_LIMIT,
+  PolicyViolationError,
+} from "../domain/chat.js";
 import type {
   ConnectionFacts,
   EventFacts,
@@ -52,10 +57,17 @@ const conversationInclude = {
 } as const;
 
 const messageInclude = {
-  reactions: { select: { userId: true, emoji: true }, orderBy: { userId: "asc" } },
+  reactions: {
+    select: { userId: true, emoji: true },
+    orderBy: { userId: "asc" },
+  },
   attachments: true,
   receipts: true,
-  poll: { include: { options: { include: { votes: true }, orderBy: { position: "asc" } } } },
+  poll: {
+    include: {
+      options: { include: { votes: true }, orderBy: { position: "asc" } },
+    },
+  },
 } satisfies Prisma.MessageInclude;
 
 type MessageRow = Prisma.MessageGetPayload<{ include: typeof messageInclude }>;
@@ -69,7 +81,11 @@ export class ChatRepository {
       where: {
         userId: { not: userId },
         hiddenAt: null,
-        conversation: { type: "DIRECT", service: "EVENTIS", participants: { some: { userId } } },
+        conversation: {
+          type: "DIRECT",
+          service: "EVENTIS",
+          participants: { some: { userId } },
+        },
         user: {
           blocksCreated: { none: { blockedId: userId } },
           blocksReceived: { none: { blockerId: userId } },
@@ -78,7 +94,7 @@ export class ChatRepository {
       select: { userId: true },
       distinct: ["userId"],
     });
-    return peers.map(peer => peer.userId);
+    return peers.map((peer) => peer.userId);
   }
 
   async findConversationById(id: string): Promise<ConversationRecord | null> {
@@ -209,15 +225,22 @@ export class ChatRepository {
       where: {
         deletedAt: null,
         senderId: { not: input.userId },
-        OR: rows.map(row => {
-          const lastReadAt = row.participants.find(p => p.userId === input.userId)?.lastReadAt;
-          return { conversationId: row.id, ...(lastReadAt ? { createdAt: { gt: lastReadAt } } : {}) };
+        OR: rows.map((row) => {
+          const lastReadAt = row.participants.find(
+            (p) => p.userId === input.userId,
+          )?.lastReadAt;
+          return {
+            conversationId: row.id,
+            ...(lastReadAt ? { createdAt: { gt: lastReadAt } } : {}),
+          };
         }),
       },
       _count: { _all: true },
     });
-    const unreadByConversation = new Map(unreadCounts.map(row => [row.conversationId, row._count._all]));
-    const items = rows.map(row => ({
+    const unreadByConversation = new Map(
+      unreadCounts.map((row) => [row.conversationId, row._count._all]),
+    );
+    const items = rows.map((row) => ({
       ...toConversation(row),
       lastMessage: row.messages[0] ? toMessage(row.messages[0]) : null,
       unreadCount: unreadByConversation.get(row.id) ?? 0,
@@ -267,7 +290,9 @@ export class ChatRepository {
       service: input.service,
       isPublic: true,
       status: "ACTIVE",
-      ...(input.category ? { category: { equals: input.category, mode: "insensitive" } } : {}),
+      ...(input.category
+        ? { category: { equals: input.category, mode: "insensitive" } }
+        : {}),
       ...(input.query
         ? {
             OR: [
@@ -325,7 +350,9 @@ export class ChatRepository {
     return rows.map(toParticipant);
   }
 
-  async listPendingRequests(conversationId: string): Promise<ParticipantRecord[]> {
+  async listPendingRequests(
+    conversationId: string,
+  ): Promise<ParticipantRecord[]> {
     const rows = await this.prisma.conversationParticipant.findMany({
       where: { conversationId, status: "PENDING_APPROVAL" },
       orderBy: { joinedAt: "asc" },
@@ -343,7 +370,10 @@ export class ChatRepository {
   }): Promise<ParticipantRecord> {
     const existing = await this.prisma.conversationParticipant.findUnique({
       where: {
-        conversationId_userId: { conversationId: input.conversationId, userId: input.userId },
+        conversationId_userId: {
+          conversationId: input.conversationId,
+          userId: input.userId,
+        },
       },
     });
     if (!existing) {
@@ -373,7 +403,9 @@ export class ChatRepository {
       data: {
         status: input.status,
         ...(input.role ? { role: input.role } : {}),
-        ...(input.approvedBy !== undefined ? { approvedBy: input.approvedBy } : {}),
+        ...(input.approvedBy !== undefined
+          ? { approvedBy: input.approvedBy }
+          : {}),
       },
     });
     return toParticipant(row);
@@ -387,11 +419,16 @@ export class ChatRepository {
   }): Promise<ParticipantRecord> {
     const row = await this.prisma.conversationParticipant.update({
       where: {
-        conversationId_userId: { conversationId: input.conversationId, userId: input.userId },
+        conversationId_userId: {
+          conversationId: input.conversationId,
+          userId: input.userId,
+        },
       },
       data: {
         status: input.status,
-        ...(input.approvedBy !== undefined ? { approvedBy: input.approvedBy } : {}),
+        ...(input.approvedBy !== undefined
+          ? { approvedBy: input.approvedBy }
+          : {}),
       },
     });
     return toParticipant(row);
@@ -417,7 +454,9 @@ export class ChatRepository {
   ): Promise<void> {
     await this.prisma.$transaction([
       this.prisma.conversationParticipant.update({
-        where: { conversationId_userId: { conversationId, userId: fromUserId } },
+        where: {
+          conversationId_userId: { conversationId, userId: fromUserId },
+        },
         data: { role: "ADMIN" },
       }),
       this.prisma.conversationParticipant.update({
@@ -440,13 +479,17 @@ export class ChatRepository {
       where: { id: input.conversationId },
       data: {
         ...(input.title !== undefined ? { title: input.title } : {}),
-        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.description !== undefined
+          ? { description: input.description }
+          : {}),
         ...(input.category !== undefined ? { category: input.category } : {}),
         ...(input.isPublic !== undefined ? { isPublic: input.isPublic } : {}),
         ...(input.requiresApproval !== undefined
           ? { requiresApproval: input.requiresApproval }
           : {}),
-        ...(input.avatarKey !== undefined ? { avatarKey: input.avatarKey } : {}),
+        ...(input.avatarKey !== undefined
+          ? { avatarKey: input.avatarKey }
+          : {}),
       },
       include: conversationInclude,
     });
@@ -480,24 +523,50 @@ export class ChatRepository {
       totalMessages,
       reportedConversations,
     ] = await Promise.all([
-      this.prisma.conversation.count({ where: { service, status: { not: "DELETED" } } }),
-      this.prisma.conversation.count({ where: { service, type: "DIRECT", status: { not: "DELETED" } } }),
-      this.prisma.conversation.count({ where: { service, type: "GROUP", status: { not: "DELETED" } } }),
-      this.prisma.conversation.count({ where: { service, type: "GROUP", status: "ACTIVE" } }),
-      this.prisma.conversation.count({ where: { service, type: "GROUP", isPublic: true, status: { not: "DELETED" } } }),
-      this.prisma.conversation.count({ where: { service, type: "GROUP", isPublic: false, status: { not: "DELETED" } } }),
-      this.prisma.conversation.count({ where: { service, type: "GROUP", status: "SUSPENDED" } }),
+      this.prisma.conversation.count({
+        where: { service, status: { not: "DELETED" } },
+      }),
+      this.prisma.conversation.count({
+        where: { service, type: "DIRECT", status: { not: "DELETED" } },
+      }),
+      this.prisma.conversation.count({
+        where: { service, type: "GROUP", status: { not: "DELETED" } },
+      }),
+      this.prisma.conversation.count({
+        where: { service, type: "GROUP", status: "ACTIVE" },
+      }),
+      this.prisma.conversation.count({
+        where: {
+          service,
+          type: "GROUP",
+          isPublic: true,
+          status: { not: "DELETED" },
+        },
+      }),
+      this.prisma.conversation.count({
+        where: {
+          service,
+          type: "GROUP",
+          isPublic: false,
+          status: { not: "DELETED" },
+        },
+      }),
+      this.prisma.conversation.count({
+        where: { service, type: "GROUP", status: "SUSPENDED" },
+      }),
       this.prisma.conversationParticipant.count({
         where: { status: "ACTIVE", conversation: { service, type: "GROUP" } },
       }),
       this.prisma.message.count({
         where: { deletedAt: null, conversation: { service } },
       }),
-      this.prisma.userReport.findMany({
-        where: { conversationId: { not: null }, conversation: { service } },
-        select: { conversationId: true },
-        distinct: ["conversationId"],
-      }).then((rows) => rows.length),
+      this.prisma.userReport
+        .findMany({
+          where: { conversationId: { not: null }, conversation: { service } },
+          select: { conversationId: true },
+          distinct: ["conversationId"],
+        })
+        .then((rows) => rows.length),
     ]);
     return {
       totalConversations,
@@ -521,7 +590,9 @@ export class ChatRepository {
     page: number;
     limit: number;
   }): Promise<{ items: ConversationRecord[]; total: number }> {
-    const isUuid = input.query ? /^[0-9a-f-]{32,36}$/i.test(input.query) : false;
+    const isUuid = input.query
+      ? /^[0-9a-f-]{32,36}$/i.test(input.query)
+      : false;
     const where: Prisma.ConversationWhereInput = {
       service: input.service,
       ...(input.type ? { type: input.type } : {}),
@@ -538,9 +609,24 @@ export class ChatRepository {
                     some: {
                       user: {
                         OR: [
-                          { displayName: { contains: input.query, mode: "insensitive" } },
-                          { username: { contains: input.query, mode: "insensitive" } },
-                          { phone: { contains: input.query, mode: "insensitive" } },
+                          {
+                            displayName: {
+                              contains: input.query,
+                              mode: "insensitive",
+                            },
+                          },
+                          {
+                            username: {
+                              contains: input.query,
+                              mode: "insensitive",
+                            },
+                          },
+                          {
+                            phone: {
+                              contains: input.query,
+                              mode: "insensitive",
+                            },
+                          },
                         ],
                       },
                     },
@@ -746,11 +832,28 @@ export class ChatRepository {
     return row ? toMessage(row) : null;
   }
 
+  async findStoryReplyTarget(storyId: string) {
+    return this.prisma.status.findUnique({
+      where: { id: storyId },
+      select: {
+        id: true,
+        userId: true,
+        mediaUrl: true,
+        mediaType: true,
+        organisation: { select: { name: true } },
+        user: {
+          select: { displayName: true, firstName: true, lastName: true },
+        },
+      },
+    });
+  }
+
   async createMessage(input: {
     conversationId: string;
     senderId: string;
     type: MessageType;
     content: string | null;
+    storyReply?: StoryReplySnapshot;
     replyToId: string | null;
     clientMessageId: string | null;
     forwardedFromId?: string | null;
@@ -780,6 +883,7 @@ export class ChatRepository {
           senderId: input.senderId,
           type: input.type,
           content: input.content,
+          ...(input.storyReply ? { storyReply: { ...input.storyReply } } : {}),
           replyToId: input.replyToId,
           clientMessageId: input.clientMessageId,
           forwardedFromId: input.forwardedFromId ?? null,
@@ -831,7 +935,10 @@ export class ChatRepository {
               question: input.question,
               createdAt: input.now,
               options: {
-                create: input.options.map((text, position) => ({ text, position })),
+                create: input.options.map((text, position) => ({
+                  text,
+                  position,
+                })),
               },
             },
           },
@@ -924,8 +1031,12 @@ export class ChatRepository {
     return rows.map(toMessage).reverse();
   }
 
-  async setMessageReaction(messageId: string, userId: string, emoji: string | null) {
-    return this.prisma.$transaction(async tx => {
+  async setMessageReaction(
+    messageId: string,
+    userId: string,
+    emoji: string | null,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
       // Serialize reactions with message deletion and other reaction changes.
       const rows = await tx.$queryRaw<Array<{ deletedAt: Date | null }>>`
         SELECT deleted_at AS "deletedAt" FROM messages WHERE id = ${messageId}::uuid FOR UPDATE
@@ -936,11 +1047,14 @@ export class ChatRepository {
       } else {
         await tx.messageReaction.upsert({
           where: { messageId_userId: { messageId, userId } },
-          create: { messageId, userId, emoji }, update: { emoji },
+          create: { messageId, userId, emoji },
+          update: { emoji },
         });
       }
       return tx.messageReaction.findMany({
-        where: { messageId }, select: { userId: true, emoji: true }, orderBy: { userId: "asc" },
+        where: { messageId },
+        select: { userId: true, emoji: true },
+        orderBy: { userId: "asc" },
       });
     });
   }
@@ -1217,7 +1331,14 @@ export class ChatRepository {
             findLoveProfileType: true,
             status: true,
             deletedAt: true,
-            ageVerifications: input.service === "FINDLOVE" ? { take: 1, orderBy: [{ submittedAt: "desc" }, { id: "desc" }], select: { status: true, dateOfBirth: true } } : false,
+            ageVerifications:
+              input.service === "FINDLOVE"
+                ? {
+                    take: 1,
+                    orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
+                    select: { status: true, dateOfBirth: true },
+                  }
+                : false,
             loveProfile: { select: { country: true } },
           },
         }),
@@ -1238,10 +1359,17 @@ export class ChatRepository {
       if (input.service !== "FINDLOVE") return subscription !== null;
       const user = byId.get(userId);
       const verification = user?.ageVerifications[0];
-      return user?.status === "ACTIVE" && !user.deletedAt &&
-        verification?.status === "VERIFIED" && !!verification.dateOfBirth &&
-        adult(verification.dateOfBirth.toISOString().slice(0, 10), input.now.getTime()) &&
-        (user.findLoveProfileType === "PUBLIC" || subscription !== null);
+      return (
+        user?.status === "ACTIVE" &&
+        !user.deletedAt &&
+        verification?.status === "VERIFIED" &&
+        !!verification.dateOfBirth &&
+        adult(
+          verification.dateOfBirth.toISOString().slice(0, 10),
+          input.now.getTime(),
+        ) &&
+        (user.findLoveProfileType === "PUBLIC" || subscription !== null)
+      );
     };
     const actorUser = byId.get(input.actorId);
     const peerUser = input.peerId ? byId.get(input.peerId) : undefined;
@@ -1266,7 +1394,8 @@ export class ChatRepository {
       peer: {
         profileType: peerSub?.accountType ?? "PUBLIC",
         country: peerUser?.loveProfile?.country ?? "",
-        hasEligibleSubscription: !!input.peerId && canInteract(input.peerId, peerSub),
+        hasEligibleSubscription:
+          !!input.peerId && canInteract(input.peerId, peerSub),
         hasPublishingPayment: false,
       },
       connection,
@@ -1397,23 +1526,30 @@ export class ChatRepository {
     },
     _now: Date,
   ): Promise<ConnectionFacts | null> {
-    const loveConnection = input.service === "FINDLOVE" && (input.conversationId || input.peerId)
-      ? await this.prisma.loveConnection.findFirst({
-          where: input.conversationId
-            ? { conversationId: input.conversationId }
-            : {
-                OR: [
-                  { fromProfile: { userId: input.actorId }, toProfile: { userId: input.peerId! } },
-                  { fromProfile: { userId: input.peerId! }, toProfile: { userId: input.actorId } },
-                ],
-              },
-          include: {
-            fromProfile: { select: { userId: true } },
-            toProfile: { select: { userId: true } },
-          },
-          orderBy: { createdAt: "desc" },
-        })
-      : null;
+    const loveConnection =
+      input.service === "FINDLOVE" && (input.conversationId || input.peerId)
+        ? await this.prisma.loveConnection.findFirst({
+            where: input.conversationId
+              ? { conversationId: input.conversationId }
+              : {
+                  OR: [
+                    {
+                      fromProfile: { userId: input.actorId },
+                      toProfile: { userId: input.peerId! },
+                    },
+                    {
+                      fromProfile: { userId: input.peerId! },
+                      toProfile: { userId: input.actorId },
+                    },
+                  ],
+                },
+            include: {
+              fromProfile: { select: { userId: true } },
+              toProfile: { select: { userId: true } },
+            },
+            orderBy: { createdAt: "desc" },
+          })
+        : null;
     const loveStatuses = {
       PENDING: "PENDING",
       ACCEPTED: "ACCEPTED",
@@ -1428,20 +1564,20 @@ export class ChatRepository {
           recipientId: loveConnection.toProfile.userId,
         }
       : input.conversationId
-      ? await this.prisma.connectionRequest.findUnique({
-          where: { conversationId: input.conversationId },
-        })
-      : input.peerId
-        ? await this.prisma.connectionRequest.findFirst({
-            where: {
-              OR: [
-                { requesterId: input.actorId, recipientId: input.peerId },
-                { requesterId: input.peerId, recipientId: input.actorId },
-              ],
-            },
-            orderBy: { createdAt: "desc" },
+        ? await this.prisma.connectionRequest.findUnique({
+            where: { conversationId: input.conversationId },
           })
-        : null;
+        : input.peerId
+          ? await this.prisma.connectionRequest.findFirst({
+              where: {
+                OR: [
+                  { requesterId: input.actorId, recipientId: input.peerId },
+                  { requesterId: input.peerId, recipientId: input.actorId },
+                ],
+              },
+              orderBy: { createdAt: "desc" },
+            })
+          : null;
     if (!row) return null;
     const messagesSentByActor = input.conversationId
       ? await this.prisma.message.count({
@@ -1593,7 +1729,9 @@ function toPollOption(
 }
 
 function toPoll(
-  row: PrismaPoll & { options: (PrismaPollOption & { votes: PrismaPollVote[] })[] },
+  row: PrismaPoll & {
+    options: (PrismaPollOption & { votes: PrismaPollVote[] })[];
+  },
 ): PollRecord {
   return {
     id: row.id,
@@ -1611,6 +1749,7 @@ function toMessage(row: MessageRow): MessageRecord {
     senderId: row.senderId,
     type: row.type,
     content: row.content,
+    storyReply: row.storyReply as unknown as StoryReplySnapshot | null,
     replyToId: row.replyToId,
     clientMessageId: row.clientMessageId,
     forwardedFromId: row.forwardedFromId,

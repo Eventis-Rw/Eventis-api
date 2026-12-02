@@ -166,3 +166,13 @@ describe("StatusesService.viewers", () => {
     ]);
   });
 });
+
+
+describe("StatusesService guest feed", () => {
+  it("reads active stories without requiring a viewer account", async () => {
+    const listFeed = mock(() => Promise.resolve([]));
+    const service = new StatusesService({ listFeed } as never, {} as never, { now: () => now } as never);
+    expect(await service.feed()).toEqual([]);
+    expect(listFeed).toHaveBeenCalledWith(undefined, now);
+  });
+});
