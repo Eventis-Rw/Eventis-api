@@ -7,9 +7,14 @@ import { PrismaService } from "../../../infrastructure/database/prisma.service.j
 export class AnalyticsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  async eventExists(eventId: string): Promise<boolean> {
+  async eventExists(eventId: string, publishedOnly = false): Promise<boolean> {
     return (
-      (await this.prisma.event.count({ where: { eventId } })) === 1
+      (await this.prisma.event.count({
+        where: {
+          eventId,
+          ...(publishedOnly ? { status: "published" as const } : {}),
+        },
+      })) === 1
     );
   }
 
@@ -95,7 +100,11 @@ export class AnalyticsRepository {
       shares: number;
       websiteClicks: number;
     }>;
-    sources: Array<{ source: string | null; impressions: number; views: number }>;
+    sources: Array<{
+      source: string | null;
+      impressions: number;
+      views: number;
+    }>;
   }> {
     if (!input.eventIds.length) {
       return {
@@ -207,7 +216,10 @@ export class AnalyticsRepository {
       dailyMap.set(key, existing);
     }
 
-    const sourceMap = new Map<string | null, { impressions: number; views: number }>();
+    const sourceMap = new Map<
+      string | null,
+      { impressions: number; views: number }
+    >();
     for (const row of sourceGroups) {
       if (row.type !== "IMPRESSION" && row.type !== "VIEW") continue;
       const counts = sourceMap.get(row.source) ?? { impressions: 0, views: 0 };
@@ -222,7 +234,9 @@ export class AnalyticsRepository {
       savedEvents,
       byEvent: [...byEventMap.values()].sort(
         (a, b) =>
-          b.counts.VIEW + b.counts.IMPRESSION - (a.counts.VIEW + a.counts.IMPRESSION),
+          b.counts.VIEW +
+          b.counts.IMPRESSION -
+          (a.counts.VIEW + a.counts.IMPRESSION),
       ),
       daily: [...dailyMap.values()].sort(
         (a, b) => a.date.getTime() - b.date.getTime(),
@@ -247,12 +261,7 @@ function emptyCounts(): Record<AnalyticsEventType, number> {
 }
 
 type StatField =
-  | "impressions"
-  | "views"
-  | "clicks"
-  | "saves"
-  | "shares"
-  | "websiteClicks";
+  "impressions" | "views" | "clicks" | "saves" | "shares" | "websiteClicks";
 
 function statField(type: AnalyticsEventType): StatField {
   switch (type) {

@@ -1,4 +1,3 @@
-
 import {
   Body,
   Controller,
@@ -118,6 +117,12 @@ const messagesQuerySchema = z.object({
   beforeId: z.string().uuid().optional(),
 });
 const sendMessageSchema = z.object({
+  storyReply: z
+    .object({
+      storyId: z.string().uuid(),
+      reaction: z.string().trim().min(1).max(16).optional(),
+    })
+    .optional(),
   content: z.string().trim().min(1).max(4000),
   replyToId: z.string().uuid().optional(),
   clientMessageId: z.string().trim().min(1).max(80).optional(),
@@ -132,7 +137,8 @@ const createPollSchema = z.object({
     .min(2)
     .max(12)
     .refine(
-      (options) => new Set(options.map((o) => o.toLowerCase())).size === options.length,
+      (options) =>
+        new Set(options.map((o) => o.toLowerCase())).size === options.length,
       "Poll options must be unique",
     ),
 });
@@ -280,7 +286,8 @@ export class ChatController {
   @Get("groups/search")
   searchGroups(
     @CurrentUserId() userId: string,
-    @Query(zodPipe(searchGroupsSchema)) query: z.infer<typeof searchGroupsSchema>,
+    @Query(zodPipe(searchGroupsSchema))
+    query: z.infer<typeof searchGroupsSchema>,
   ) {
     return this.chat.searchGroups(userId, query);
   }
@@ -394,7 +401,8 @@ export class ChatController {
   transferGroupOwnership(
     @CurrentUserId() userId: string,
     @Param("id", zodPipe(idSchema)) id: string,
-    @Body(zodPipe(transferOwnershipSchema)) body: z.infer<typeof transferOwnershipSchema>,
+    @Body(zodPipe(transferOwnershipSchema))
+    body: z.infer<typeof transferOwnershipSchema>,
   ) {
     return this.chat.transferGroupOwnership(userId, id, body.userId);
   }
@@ -403,7 +411,8 @@ export class ChatController {
   updateGroupSettings(
     @CurrentUserId() userId: string,
     @Param("id", zodPipe(idSchema)) id: string,
-    @Body(zodPipe(groupSettingsSchema)) body: z.infer<typeof groupSettingsSchema>,
+    @Body(zodPipe(groupSettingsSchema))
+    body: z.infer<typeof groupSettingsSchema>,
   ) {
     return this.chat.updateGroupSettings(userId, id, body);
   }
@@ -514,7 +523,8 @@ export class ChatController {
   reactToMessage(
     @CurrentUserId() userId: string,
     @Param("id", zodPipe(idSchema)) id: string,
-    @Body(zodPipe(z.object({ emoji: z.enum(MESSAGE_REACTIONS).nullable() }))) body: { emoji: typeof MESSAGE_REACTIONS[number] | null },
+    @Body(zodPipe(z.object({ emoji: z.enum(MESSAGE_REACTIONS).nullable() })))
+    body: { emoji: (typeof MESSAGE_REACTIONS)[number] | null },
   ) {
     return this.chat.reactToMessage(userId, id, body.emoji);
   }
@@ -574,11 +584,7 @@ export class ChatController {
     @CurrentUserId() userId: string,
     @Body(zodPipe(invitationSchema)) body: z.infer<typeof invitationSchema>,
   ) {
-    return this.chat.createInvitation(
-      userId,
-      body.phoneNumber,
-      body.service,
-    );
+    return this.chat.createInvitation(userId, body.phoneNumber, body.service);
   }
 
   @Get("invitations")
@@ -749,7 +755,9 @@ async function parseSingleFile(
   fieldname: string,
 ): Promise<SimpleUploadedFile> {
   if (!(req.headers["content-type"] ?? "").includes("multipart/form-data")) {
-    throw AppError.validation({ file: ["Upload a file using multipart/form-data"] });
+    throw AppError.validation({
+      file: ["Upload a file using multipart/form-data"],
+    });
   }
   let file: SimpleUploadedFile | undefined;
   try {
@@ -768,12 +776,16 @@ async function parseSingleFile(
       typeof error === "object" &&
       error !== null &&
       "code" in error &&
-      (error.code === "FST_REQ_FILE_TOO_LARGE" || error.code === "FST_FILES_LIMIT")
+      (error.code === "FST_REQ_FILE_TOO_LARGE" ||
+        error.code === "FST_FILES_LIMIT")
     ) {
-      throw AppError.validation({ file: ["Upload one file no larger than 15 MiB"] });
+      throw AppError.validation({
+        file: ["Upload one file no larger than 15 MiB"],
+      });
     }
     throw error;
   }
-  if (!file) throw AppError.validation({ file: [`A ${fieldname} file is required`] });
+  if (!file)
+    throw AppError.validation({ file: [`A ${fieldname} file is required`] });
   return file;
 }

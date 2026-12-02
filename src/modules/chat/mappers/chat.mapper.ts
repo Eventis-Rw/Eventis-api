@@ -61,6 +61,7 @@ export interface PollResponse {
 }
 
 export interface MessageResponse {
+  storyReply: MessageRecord["storyReply"] | null;
   reactions: Array<{ userId: string; emoji: string }>;
   id: string;
   conversationId: string;
@@ -161,7 +162,10 @@ export function toPollResponse(poll: PollRecord): PollResponse {
     question: poll.question,
     createdAt: poll.createdAt.toISOString(),
     options,
-    totalVotes: options.reduce((sum, option) => sum + option.voterIds.length, 0),
+    totalVotes: options.reduce(
+      (sum, option) => sum + option.voterIds.length,
+      0,
+    ),
   };
 }
 
@@ -173,7 +177,8 @@ export function toMessageResponse(row: MessageRecord): MessageResponse {
     senderId: row.senderId,
     type: row.type,
     content: deleted ? null : row.content,
-    reactions: deleted ? [] : row.reactions ?? [],
+    storyReply: deleted ? null : (row.storyReply ?? null),
+    reactions: deleted ? [] : (row.reactions ?? []),
     replyToId: row.replyToId,
     clientMessageId: row.clientMessageId,
     forwardedFromId: row.forwardedFromId,

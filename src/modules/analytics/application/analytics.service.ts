@@ -20,7 +20,12 @@ export class AnalyticsService {
       source?: string | null | undefined;
     },
   ) {
-    if (!(await this.analytics.eventExists(eventId))) {
+    if (!input.userId && (input.type === "SAVE" || input.type === "SHARE")) {
+      throw AppError.unauthenticated(
+        "Create an account or log in to interact with events",
+      );
+    }
+    if (!(await this.analytics.eventExists(eventId, !input.userId))) {
       throw AppError.notFound("That event");
     }
     await this.analytics.record({

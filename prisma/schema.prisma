@@ -621,6 +621,7 @@ model Message {
   content         String?     @db.Text
   replyToId       String?     @map("reply_to_id") @db.Uuid
   forwardedFromId String?     @map("forwarded_from_id") @db.Uuid
+  storyReply      Json?       @map("story_reply")
   clientMessageId String?     @map("client_message_id") @db.VarChar(80)
   createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)

@@ -11,18 +11,10 @@ export type ConversationType = "DIRECT" | "GROUP";
 export type ConversationStatus = "ACTIVE" | "SUSPENDED" | "DELETED";
 export type ParticipantRole = "OWNER" | "ADMIN" | "MEMBER";
 export type ParticipantStatus =
-  | "ACTIVE"
-  | "PENDING_APPROVAL"
-  | "REMOVED"
-  | "LEFT"
-  | "BANNED";
+  "ACTIVE" | "PENDING_APPROVAL" | "REMOVED" | "LEFT" | "BANNED";
 export const GROUP_MEMBER_LIMIT = 1000;
 export type ReportCategory =
-  | "SPAM"
-  | "HARASSMENT"
-  | "IMPERSONATION"
-  | "INAPPROPRIATE_CONTENT"
-  | "OTHER";
+  "SPAM" | "HARASSMENT" | "IMPERSONATION" | "INAPPROPRIATE_CONTENT" | "OTHER";
 export type MessageType = "TEXT" | "IMAGE" | "FILE" | "VOICE" | "POLL";
 export type ReceiptStatus = "SENT" | "DELIVERED" | "READ";
 export type InvitationStatus = "PENDING" | "ACCEPTED" | "EXPIRED" | "CANCELLED";
@@ -140,7 +132,11 @@ export function canTransitionParticipantStatus(
   if (from === "BANNED") return to === "ACTIVE" || to === "REMOVED";
   // Anyone not currently banned can (re)join open groups directly, or re-request approval-gated ones.
   if (to === "ACTIVE" || to === "PENDING_APPROVAL") return true;
-  if (from === "ACTIVE" && (to === "LEFT" || to === "REMOVED" || to === "BANNED")) return true;
+  if (
+    from === "ACTIVE" &&
+    (to === "LEFT" || to === "REMOVED" || to === "BANNED")
+  )
+    return true;
   if (from === "PENDING_APPROVAL" && to === "REMOVED") return true;
   return false;
 }
@@ -192,7 +188,16 @@ export interface PollRecord {
 
 export const MESSAGE_REACTIONS = ["❤️", "👍", "😂", "😮", "😢", "🙏"] as const;
 
+export interface StoryReplySnapshot {
+  storyId: string;
+  ownerName: string;
+  mediaUrl?: string;
+  mediaType: "image" | "video" | "text";
+  reaction?: string;
+}
+
 export interface MessageRecord {
+  storyReply?: StoryReplySnapshot | null;
   reactions?: Array<{ userId: string; emoji: string }>;
   id: string;
   conversationId: string;
