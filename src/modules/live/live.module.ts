@@ -20,6 +20,8 @@ import { zodPipe } from "../../common/pipes/zod-validation.pipe.js";
 import { IdentityModule } from "../identity/index.js";
 import { PlatformModule } from "../platform/index.js";
 
+import { HostAccessModule } from "./host-access/index.js";
+import { LiveCoinsModule } from "./live-coins/index.js";
 import { LiveService } from "./live.service.js";
 const startSchema = z.object({
   title: z.string().trim().min(1).max(80),
@@ -87,7 +89,7 @@ export class LiveController {
   }
 }
 @Module({
-  imports: [IdentityModule, PlatformModule],
+  imports: [IdentityModule, PlatformModule, HostAccessModule, LiveCoinsModule],
   controllers: [LiveController],
   providers: [LiveService],
 })

@@ -5,6 +5,19 @@ import { Clock } from "../../common/clock.js";
 import { AppError } from "../../common/errors/app-error.js";
 import { ENV, type Env } from "../../config/env.js";
 import { PrismaService } from "../../infrastructure/database/prisma.service.js";
+
+import { LiveHostAccessService } from "./host-access/index.js";
+
+/**
+ * Live sessions have no product-level time limit — a host can stay live
+ * indefinitely. This is only the keep-alive window: the host's app heartbeats
+ * every 5s and each heartbeat pushes this deadline forward, so the room keeps
+ * listing as "live" for as long as the host is actually connected. If the
+ * host's app stops heartbeating (crash, force-quit, lost connection), the
+ * room silently falls out of the directory after this window elapses.
+ */
+const LIVE_KEEPALIVE_MS = 120_000;
+
 type Room = { name: string; metadata?: string; numParticipants?: number };
 type Listing = {
   id: string;
@@ -24,6 +37,7 @@ export class LiveService {
     @Inject(ENV) private readonly env: Env,
     private readonly db: PrismaService,
     private readonly clock: Clock,
+    private readonly hostAccess: LiveHostAccessService,
   ) {}
   configured() {
     return !!(
@@ -149,6 +163,7 @@ export class LiveService {
     input: { title: string; mode: "video" | "voice"; chatEnabled: boolean },
   ) {
     const user = await this.actor(userId);
+    await this.hostAccess.assertEligible(userId);
     const verified = await this.db.organisation.findFirst({
       where: {
         ownerId: userId,
@@ -156,23 +171,6 @@ export class LiveService {
         deletedAt: null,
       },
     });
-    const events = await this.db.event.aggregate({
-      where: { posterId: userId, status: "published" },
-      _count: true,
-      _sum: { viewsCount: true },
-    });
-    if (
-      !verified &&
-      !(
-        user.phoneVerifiedAt &&
-        user.createdAt.getTime() + 7 * 86400000 <= this.clock.now().getTime() &&
-        events._count > 0 &&
-        (events._sum.viewsCount ?? 0) >= 500
-      )
-    )
-      throw AppError.forbidden(
-        "Hosting requires a verified organisation or a verified account at least seven days old with a published event and 500 event views.",
-      );
     const id = `eventis-live-${userId}`;
     const directory = await this.list();
     const existing = await this.call<{ rooms?: Room[] }>("ListRooms", {
@@ -196,8 +194,8 @@ export class LiveService {
         title: input.title,
         mode: input.mode,
         startedAt: now,
-        endsAt: now + 1800000,
-        availableUntil: now + 1800000,
+        endsAt: now + LIVE_KEEPALIVE_MS,
+        availableUntil: now + LIVE_KEEPALIVE_MS,
         viewers: 0,
         chatEnabled: input.chatEnabled,
       };
@@ -257,6 +255,17 @@ export class LiveService {
   async heartbeat(id: string, userId: string) {
     const room = await this.room(id);
     if (room.host.id !== userId) throw AppError.forbidden();
+    const now = this.clock.now().getTime();
+    const extended: Listing = {
+      ...room,
+      endsAt: now + LIVE_KEEPALIVE_MS,
+      availableUntil: now + LIVE_KEEPALIVE_MS,
+    };
+    await this.call(
+      "UpdateRoomMetadata",
+      { room: id, metadata: JSON.stringify(extended) },
+      id,
+    );
     return { ok: true };
   }
   async stage(id: string, userId: string, identity: string, action: string) {
