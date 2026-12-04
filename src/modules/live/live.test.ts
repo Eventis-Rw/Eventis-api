@@ -1,11 +1,12 @@
+import { describe, expect, it, spyOn } from "bun:test";
 import assert from "node:assert/strict";
 
-import { describe, expect, it, spyOn } from "bun:test";
 import { decodeJwt } from "jose";
 
 import { FixedClock } from "../../common/clock.js";
 import type { Env } from "../../config/env.js";
 
+import type { LiveHostAccessService } from "./host-access/index.js";
 import { LiveService } from "./live.service.js";
 const now = new Date("2026-11-24T10:00:00Z");
 const host = "11111111-1111-4111-8111-111111111111",
@@ -43,6 +44,7 @@ function service(configured = true) {
       },
     } as never,
     new FixedClock(now),
+    { assertEligible: () => Promise.resolve() } as unknown as LiveHostAccessService,
   );
 }
 describe("real Live directory and media authorization", () => {

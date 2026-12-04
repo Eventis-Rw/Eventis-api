@@ -7,7 +7,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-DIRS="src/modules/payments src/modules/ledger src/modules/event-installments"
+DIRS="src/modules/payments src/modules/ledger src/modules/event-installments src/modules/live/live-coins"
 PATTERN='parseFloat|parseInt\(|[^a-zA-Z_.]Number\(|toFixed\(|Math\.round\('
 
 found=0
