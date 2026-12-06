@@ -420,3 +420,124 @@ describe("FindLove picture roles and limits", () => {
     }
   });
 });
+
+describe("FindLove connection cancel / remove", () => {
+  function connection(overrides: {
+    fromProfileId: string;
+    toProfileId: string;
+    status: "PENDING" | "ACCEPTED" | "DECLINED" | "CANCELLED" | "REMOVED";
+  }) {
+    return {
+      id: "connection",
+      message: null,
+      conversationId: null,
+      createdAt: clock.now(),
+      respondedAt: null,
+      ...overrides,
+    };
+  }
+
+  function setup(row: ReturnType<typeof connection>) {
+    const updates: Array<{ status: string }> = [];
+    const repository = {
+      accessFacts: () => Promise.resolve(facts()),
+      getProfile: (userId: string) => Promise.resolve(profile(userId)),
+      findConnection: () => Promise.resolve(row),
+      updateConnectionStatus: (
+        _id: string,
+        status: string,
+        respondedAt: Date | null,
+      ) => {
+        updates.push({ status });
+        return Promise.resolve({ ...row, status, respondedAt });
+      },
+    };
+    const service = new FindLoveService(
+      repository as unknown as FindLoveRepository,
+      clock,
+      storage,
+      {} as never,
+      {} as Env,
+    );
+    return { service, updates };
+  }
+
+  test("the sender can cancel their own pending request", async () => {
+    const { service, updates } = setup(
+      connection({ fromProfileId: "me", toProfileId: "other", status: "PENDING" }),
+    );
+    const result = await service.cancelConnection("me", "connection");
+    expect(result.connection.status).toBe("CANCELLED");
+    expect(updates).toEqual([{ status: "CANCELLED" }]);
+  });
+
+  test("the recipient cannot cancel a pending request sent to them", async () => {
+    const { service } = setup(
+      connection({ fromProfileId: "other", toProfileId: "me", status: "PENDING" }),
+    );
+    await rejects(
+      service.cancelConnection("me", "connection"),
+      /Only the sender can cancel/,
+    );
+  });
+
+  test("cancelling races with acceptance and conflicts", async () => {
+    const { service } = setup(
+      connection({ fromProfileId: "me", toProfileId: "other", status: "ACCEPTED" }),
+    );
+    await rejects(
+      service.cancelConnection("me", "connection"),
+      /no longer pending/,
+    );
+  });
+
+  test("removeConnection cancels a pending request for the sender", async () => {
+    const { service, updates } = setup(
+      connection({ fromProfileId: "me", toProfileId: "other", status: "PENDING" }),
+    );
+    const result = await service.removeConnection("me", "connection");
+    expect(result.connection.status).toBe("CANCELLED");
+    expect(updates).toEqual([{ status: "CANCELLED" }]);
+  });
+
+  test("removeConnection forbids the recipient from cancelling a pending request", async () => {
+    const { service } = setup(
+      connection({ fromProfileId: "other", toProfileId: "me", status: "PENDING" }),
+    );
+    await rejects(
+      service.removeConnection("me", "connection"),
+      /Only the sender can cancel/,
+    );
+  });
+
+  test("removeConnection lets either side remove an accepted connection", async () => {
+    for (const viewer of ["me", "other"]) {
+      const { service, updates } = setup(
+        connection({ fromProfileId: "me", toProfileId: "other", status: "ACCEPTED" }),
+      );
+      const result = await service.removeConnection(viewer, "connection");
+      expect(result.connection.status).toBe("REMOVED");
+      expect(updates).toEqual([{ status: "REMOVED" }]);
+    }
+  });
+
+  test("removeConnection conflicts once the connection is already resolved", async () => {
+    const { service } = setup(
+      connection({ fromProfileId: "me", toProfileId: "other", status: "DECLINED" }),
+    );
+    await rejects(
+      service.removeConnection("me", "connection"),
+      /cannot be removed/,
+    );
+  });
+
+  test("removeConnection rejects an uninvolved viewer", async () => {
+    const { service } = setup(
+      connection({ fromProfileId: "other", toProfileId: "another", status: "ACCEPTED" }),
+    );
+    await rejects(
+      service.removeConnection("me", "connection"),
+      /do not have access/,
+    );
+  });
+});

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -104,7 +105,7 @@ const connectionListSchema = z.object({
   direction: z.enum(["incoming", "outgoing", "accepted"]).default("incoming"),
 });
 const connectionResponseSchema = z.object({
-  status: z.enum(["ACCEPTED", "DECLINED", "REMOVED"]),
+  status: z.enum(["ACCEPTED", "DECLINED", "CANCELLED", "REMOVED"]),
 });
 const chatParamSchema = z.object({ profileId: z.string().uuid() });
 const notificationsQuerySchema = pageSchema.extend({
@@ -313,6 +314,24 @@ export class FindLoveController {
       params.id,
       body.status,
     );
+  }
+
+  @Post("connections/:id/cancel")
+  @HttpCode(200)
+  cancelConnection(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param(zodPipe(idParamSchema)) params: z.infer<typeof idParamSchema>,
+  ) {
+    return this.findlove.cancelConnection(requireUser(user).userId, params.id);
+  }
+
+  @Delete("connections/:id")
+  @HttpCode(200)
+  removeConnection(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param(zodPipe(idParamSchema)) params: z.infer<typeof idParamSchema>,
+  ) {
+    return this.findlove.removeConnection(requireUser(user).userId, params.id);
   }
 
   @Get("chats")

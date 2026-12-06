@@ -114,4 +114,26 @@ describe("real Live directory and media authorization", () => {
       fetch.mockRestore();
     }
   });
+  it("issues symmetric publish/subscribe tokens for a group call room without any Live listing", async () => {
+    const fetch = spyOn(globalThis, "fetch");
+    try {
+      const groupRoom = `ev1-v-${"a".repeat(16)}`;
+      const token = decodeJwt(
+        (await service().token(groupRoom, viewer)).participantToken,
+      );
+      expect(token.sub).toBe(`caller-${viewer}`);
+      const video = token.video as {
+        room: string;
+        canPublish: boolean;
+        canSubscribe: boolean;
+      };
+      expect(video.room).toBe(groupRoom);
+      expect(video.canPublish).toBe(true);
+      expect(video.canSubscribe).toBe(true);
+      // No Live-directory lookup (no fetch to the LiveKit room API) was needed.
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockRestore();
+    }
+  });
 });

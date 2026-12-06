@@ -575,7 +575,7 @@ export class FindLoveService {
   async respondToConnection(
     userId: string,
     id: string,
-    status: "ACCEPTED" | "DECLINED" | "REMOVED",
+    status: "ACCEPTED" | "DECLINED" | "CANCELLED" | "REMOVED",
   ) {
     const profile = await this.requireEligibleProfile(userId);
     const connection = await this.findlove.findConnection(id);
@@ -587,6 +587,17 @@ export class FindLoveService {
     if (status === "ACCEPTED" || status === "DECLINED") {
       if (connection.toProfileId !== profile.id) {
         throw AppError.forbidden("Only the recipient can respond");
+      }
+      if (connection.status !== "PENDING") {
+        throw AppError.conflict(
+          ERROR_CODES.VALIDATION_FAILED,
+          "This connection is no longer pending",
+        );
+      }
+    }
+    if (status === "CANCELLED") {
+      if (connection.fromProfileId !== profile.id) {
+        throw AppError.forbidden("Only the sender can cancel this request");
       }
       if (connection.status !== "PENDING") {
         throw AppError.conflict(
@@ -614,6 +625,38 @@ export class FindLoveService {
       });
     }
     return { connection: this.presentConnection(row, profile.id) };
+  }
+
+  /** Strict cancel: only the sender, only while still PENDING. Conflicts otherwise. */
+  async cancelConnection(userId: string, id: string) {
+    return this.respondToConnection(userId, id, "CANCELLED");
+  }
+
+  /**
+   * Unified removal for the mobile client's single "Cancel"/"Disconnect"
+   * button: cancels a still-PENDING request the caller sent, or removes an
+   * ACCEPTED connection either side can walk away from.
+   */
+  async removeConnection(userId: string, id: string) {
+    const profile = await this.requireEligibleProfile(userId);
+    const connection = await this.findlove.findConnection(id);
+    if (!connection) throw AppError.notFound("That connection");
+    const isSender = connection.fromProfileId === profile.id;
+    const isRecipient = connection.toProfileId === profile.id;
+    if (!isSender && !isRecipient) throw AppError.forbidden();
+    if (connection.status === "ACCEPTED") {
+      return this.respondToConnection(userId, id, "REMOVED");
+    }
+    if (connection.status === "PENDING") {
+      if (!isSender) {
+        throw AppError.forbidden("Only the sender can cancel this request");
+      }
+      return this.respondToConnection(userId, id, "CANCELLED");
+    }
+    throw AppError.conflict(
+      ERROR_CODES.VALIDATION_FAILED,
+      "This connection cannot be removed",
+    );
   }
 
   private async assertCanBrowse(userId: string) {

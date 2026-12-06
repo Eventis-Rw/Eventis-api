@@ -2,6 +2,8 @@ import { Injectable } from "@nestjs/common";
 import type {
   Call as PrismaCall,
   ChatInvitation as PrismaInvitation,
+  ChatList as PrismaList,
+  ChatListEntry as PrismaListEntry,
   ConnectionRequest as PrismaConnection,
   Conversation as PrismaConversation,
   ConversationParticipant as PrismaParticipant,
@@ -26,6 +28,9 @@ import type {
   ConversationStatus,
   ConversationType,
   InvitationRecord,
+  ListEntryRecord,
+  ListEntryStatus,
+  ListRecord,
   MessageRecord,
   StoryReplySnapshot,
   MessageType,
@@ -66,6 +71,11 @@ const messageInclude = {
   poll: {
     include: {
       options: { include: { votes: true }, orderBy: { position: "asc" } },
+    },
+  },
+  list: {
+    include: {
+      entries: { orderBy: { createdAt: "asc" } },
     },
   },
 } satisfies Prisma.MessageInclude;
@@ -995,6 +1005,159 @@ export class ChatRepository {
     return this.findPollOwningMessage(input.pollId);
   }
 
+  async createListMessage(input: {
+    conversationId: string;
+    senderId: string;
+    title: string;
+    currency: string;
+    targetAmount: number | null;
+    recipientParticipantIds: string[];
+    now: Date;
+    selfEntry?: {
+      userId: string;
+      displayName: string;
+      amount: number | null;
+      status: ListEntryStatus;
+    };
+  }): Promise<MessageRecord> {
+    const row = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.message.create({
+        data: {
+          conversationId: input.conversationId,
+          senderId: input.senderId,
+          type: "LIST",
+          content: null,
+          createdAt: input.now,
+          updatedAt: input.now,
+          receipts: {
+            create: input.recipientParticipantIds.map((participantId) => ({
+              participantId,
+              status: "SENT",
+            })),
+          },
+          list: {
+            create: {
+              conversationId: input.conversationId,
+              createdById: input.senderId,
+              title: input.title,
+              currency: input.currency,
+              targetAmount: input.targetAmount,
+              createdAt: input.now,
+              updatedAt: input.now,
+              ...(input.selfEntry
+                ? {
+                    entries: {
+                      create: [
+                        {
+                          userId: input.selfEntry.userId,
+                          displayName: input.selfEntry.displayName,
+                          amount: input.selfEntry.amount,
+                          status: input.selfEntry.status,
+                          createdAt: input.now,
+                          updatedAt: input.now,
+                        },
+                      ],
+                    },
+                  }
+                : {}),
+            },
+          },
+        },
+        include: messageInclude,
+      });
+      await tx.conversation.update({
+        where: { id: input.conversationId },
+        data: { updatedAt: input.now },
+      });
+      return created;
+    });
+    return toMessage(row);
+  }
+
+  async findListOwningMessage(listId: string): Promise<MessageRecord | null> {
+    const row = await this.prisma.message.findFirst({
+      where: { list: { id: listId } },
+      include: messageInclude,
+    });
+    return row ? toMessage(row) : null;
+  }
+
+  /** Adds the caller to the list, or updates their own entry when they are already on it. */
+  async upsertOwnListEntry(input: {
+    listId: string;
+    userId: string;
+    displayName: string;
+    amount: number | null;
+    status: ListEntryStatus;
+    note: string | null;
+    now: Date;
+  }): Promise<MessageRecord | null> {
+    await this.prisma.chatListEntry.upsert({
+      where: {
+        listId_userId: { listId: input.listId, userId: input.userId },
+      },
+      create: {
+        listId: input.listId,
+        userId: input.userId,
+        displayName: input.displayName,
+        amount: input.amount,
+        status: input.status,
+        note: input.note,
+        createdAt: input.now,
+        updatedAt: input.now,
+      },
+      update: {
+        displayName: input.displayName,
+        amount: input.amount,
+        status: input.status,
+        note: input.note,
+        updatedAt: input.now,
+      },
+    });
+    await this.prisma.chatList.update({
+      where: { id: input.listId },
+      data: { updatedAt: input.now },
+    });
+    return this.findListOwningMessage(input.listId);
+  }
+
+  async updateListEntry(input: {
+    entryId: string;
+    amount?: number | null;
+    status?: ListEntryStatus;
+    note?: string | null;
+    now: Date;
+  }): Promise<MessageRecord | null> {
+    const entry = await this.prisma.chatListEntry.update({
+      where: { id: input.entryId },
+      data: {
+        ...(input.amount !== undefined ? { amount: input.amount } : {}),
+        ...(input.status !== undefined ? { status: input.status } : {}),
+        ...(input.note !== undefined ? { note: input.note } : {}),
+        updatedAt: input.now,
+      },
+    });
+    await this.prisma.chatList.update({
+      where: { id: entry.listId },
+      data: { updatedAt: input.now },
+    });
+    return this.findListOwningMessage(entry.listId);
+  }
+
+  async deleteListEntry(
+    entryId: string,
+    now: Date,
+  ): Promise<MessageRecord | null> {
+    const entry = await this.prisma.chatListEntry.delete({
+      where: { id: entryId },
+    });
+    await this.prisma.chatList.update({
+      where: { id: entry.listId },
+      data: { updatedAt: now },
+    });
+    return this.findListOwningMessage(entry.listId);
+  }
+
   async listMessages(input: {
     conversationId: string;
     limit: number;
@@ -1742,6 +1905,35 @@ function toPoll(
   };
 }
 
+function toListEntry(row: PrismaListEntry): ListEntryRecord {
+  return {
+    id: row.id,
+    listId: row.listId,
+    userId: row.userId,
+    displayName: row.displayName,
+    amount: row.amount,
+    status: row.status,
+    note: row.note,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toList(row: PrismaList & { entries: PrismaListEntry[] }): ListRecord {
+  return {
+    id: row.id,
+    messageId: row.messageId,
+    conversationId: row.conversationId,
+    createdById: row.createdById,
+    title: row.title,
+    currency: row.currency,
+    targetAmount: row.targetAmount,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    entries: row.entries.map(toListEntry),
+  };
+}
+
 function toMessage(row: MessageRow): MessageRecord {
   return {
     id: row.id,
@@ -1761,6 +1953,7 @@ function toMessage(row: MessageRow): MessageRecord {
     attachments: row.attachments.map(toAttachment),
     receipts: row.receipts.map(toReceipt),
     poll: row.poll ? toPoll(row.poll) : null,
+    list: row.list ? toList(row.list) : null,
   };
 }
 

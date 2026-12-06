@@ -91,7 +91,9 @@ model Category {
 enum UserStatus {
   ACTIVE
   INACTIVE
-  /** Self-requested deletion, within its 30-day recovery window. See User.scheduledPurgeAt. */
+  /**
+   * Self-requested deletion, within its 30-day recovery window. See User.scheduledPurgeAt.
+   */
   PENDING_DELETION
 
   @@map("user_status")
@@ -146,7 +148,7 @@ enum OtpPurpose {
 }
 
 model User {
-  messageReactions MessageReaction[]
+  messageReactions        MessageReaction[]
   id                      String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   adminAccountStatus      String?           @map("admin_account_status") @db.VarChar(20)
   phone                   String?           @unique @db.VarChar(30)
@@ -178,11 +180,17 @@ model User {
   activeOrganisationId    String?           @map("active_organisation_id") @db.Uuid
   lastSeenAt              DateTime?         @map("last_seen_at") @db.Timestamptz(6)
   deletedAt               DateTime?         @map("deleted_at") @db.Timestamptz(6)
-  /** Set when the user requests deletion; cleared if they recover within the window. */
+  /**
+   * Set when the user requests deletion; cleared if they recover within the window.
+   */
   deletionRequestedAt     DateTime?         @map("deletion_requested_at") @db.Timestamptz(6)
-  /** The exact permanent-purge target; the worker purges once this has passed. */
+  /**
+   * The exact permanent-purge target; the worker purges once this has passed.
+   */
   scheduledPurgeAt        DateTime?         @map("scheduled_purge_at") @db.Timestamptz(6)
-  /** Set when the account holder submits the public "request to reopen" form from the deletion email. */
+  /**
+   * Set when the account holder submits the public "request to reopen" form from the deletion email.
+   */
   reactivationRequestedAt DateTime?         @map("reactivation_requested_at") @db.Timestamptz(6)
   profileVisibility       ProfileVisibility @default(PUBLIC) @map("profile_visibility")
   status                  UserStatus        @default(ACTIVE)
@@ -204,6 +212,8 @@ model User {
   chatParticipations         ConversationParticipant[] @relation("ChatParticipation")
   sentMessages               Message[]                 @relation("MessageSender")
   pollVotes                  PollVote[]
+  createdChatLists           ChatList[]
+  chatListEntries            ChatListEntry[]
   conversationsCreated       Conversation[]            @relation("ConversationCreator")
   participantApprovals       ConversationParticipant[] @relation("ParticipantApprover")
   sentInvitations            ChatInvitation[]          @relation("SentChatInvitations")
@@ -517,8 +527,16 @@ enum MessageType {
   FILE
   VOICE
   POLL
+  LIST
 
   @@map("message_type")
+}
+
+enum ChatListEntryStatus {
+  PAID
+  PENDING
+
+  @@map("chat_list_entry_status")
 }
 
 enum ReceiptStatus {
@@ -582,6 +600,7 @@ model Conversation {
   connectionRequest ConnectionRequest?
   LoveConnection    LoveConnection[]
   reports           UserReport[]
+  chatLists         ChatList[]
 
   @@index([updatedAt], map: "conversations_updated_idx")
   @@index([service], map: "conversations_service_idx")
@@ -616,20 +635,20 @@ model ConversationParticipant {
 }
 
 model Message {
-  reactions MessageReaction[]
-  id              String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  conversationId  String      @map("conversation_id") @db.Uuid
-  senderId        String      @map("sender_id") @db.Uuid
-  type            MessageType @default(TEXT)
-  content         String?     @db.Text
-  replyToId       String?     @map("reply_to_id") @db.Uuid
-  forwardedFromId String?     @map("forwarded_from_id") @db.Uuid
-  storyReply      Json?       @map("story_reply")
-  clientMessageId String?     @map("client_message_id") @db.VarChar(80)
-  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
-  editedAt        DateTime?   @map("edited_at") @db.Timestamptz(6)
-  deletedAt       DateTime?   @map("deleted_at") @db.Timestamptz(6)
+  reactions       MessageReaction[]
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId  String            @map("conversation_id") @db.Uuid
+  senderId        String            @map("sender_id") @db.Uuid
+  type            MessageType       @default(TEXT)
+  content         String?           @db.Text
+  replyToId       String?           @map("reply_to_id") @db.Uuid
+  forwardedFromId String?           @map("forwarded_from_id") @db.Uuid
+  storyReply      Json?             @map("story_reply")
+  clientMessageId String?           @map("client_message_id") @db.VarChar(80)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  editedAt        DateTime?         @map("edited_at") @db.Timestamptz(6)
+  deletedAt       DateTime?         @map("deleted_at") @db.Timestamptz(6)
 
   conversation  Conversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   sender        User                @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
@@ -641,6 +660,7 @@ model Message {
   receipts      MessageReceipt[]
   reports       UserReport[]
   poll          Poll?
+  list          ChatList?
 
   @@unique([senderId, clientMessageId], map: "messages_sender_client_id_key")
   @@index([conversationId, createdAt, id], map: "messages_conversation_created_idx")
@@ -722,6 +742,45 @@ model PollVote {
   @@unique([pollId, userId], map: "poll_votes_poll_user_key")
   @@index([pollOptionId], map: "poll_votes_option_idx")
   @@map("poll_votes")
+}
+
+model ChatList {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  messageId      String   @unique @map("message_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  createdById    String   @map("created_by_id") @db.Uuid
+  title          String   @db.VarChar(100)
+  currency       String   @default("RWF") @db.VarChar(3)
+  targetAmount   Int?     @map("target_amount")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  message      Message         @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  conversation Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  createdBy    User            @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  entries      ChatListEntry[]
+
+  @@index([conversationId], map: "chat_lists_conversation_idx")
+  @@map("chat_lists")
+}
+
+model ChatListEntry {
+  id          String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  listId      String              @map("list_id") @db.Uuid
+  userId      String?             @map("user_id") @db.Uuid
+  displayName String              @map("display_name") @db.VarChar(60)
+  amount      Int?
+  status      ChatListEntryStatus @default(PENDING)
+  note        String?             @db.VarChar(60)
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  list ChatList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  user User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([listId, userId], map: "chat_list_entries_list_user_key")
+  @@index([listId, createdAt], map: "chat_list_entries_list_idx")
+  @@map("chat_list_entries")
 }
 
 model ChatInvitation {
@@ -2280,13 +2339,12 @@ model AdminLoginRateLimit {
   @@map("admin_login_rate_limits")
 }
 
-
 model MessageReaction {
-  messageId String @map("message_id") @db.Uuid
-  userId String @map("user_id") @db.Uuid
-  emoji String @db.VarChar(16)
-  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messageId String  @map("message_id") @db.Uuid
+  userId    String  @map("user_id") @db.Uuid
+  emoji     String  @db.VarChar(16)
+  message   Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([messageId, userId])
   @@index([userId])

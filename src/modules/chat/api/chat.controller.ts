@@ -145,6 +145,35 @@ const createPollSchema = z.object({
 const pollVoteSchema = z.object({
   pollOptionId: z.string().uuid(),
 });
+const listCurrencySchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z]{3}$/, "Use a 3-letter currency code")
+  .default("RWF");
+const listEntryStatusSchema = z.enum(["PAID", "PENDING"]);
+const createListSchema = z.object({
+  title: z.string().trim().min(2).max(100),
+  currency: listCurrencySchema,
+  targetAmount: z.coerce.number().int().min(0).nullable().optional().default(null),
+  includeSelf: z.boolean().optional().default(false),
+  selfAmount: z.coerce.number().int().min(0).nullable().optional().default(null),
+  selfStatus: listEntryStatusSchema.optional().default("PENDING"),
+});
+const upsertListEntrySchema = z.object({
+  amount: z.coerce.number().int().min(0).nullable().optional().default(null),
+  status: listEntryStatusSchema.optional().default("PENDING"),
+  note: z.string().trim().max(60).nullable().optional().default(null),
+});
+const updateListEntrySchema = z
+  .object({
+    amount: z.coerce.number().int().min(0).nullable().optional(),
+    status: listEntryStatusSchema.optional(),
+    note: z.string().trim().max(60).nullable().optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: "Provide at least one field to update",
+  });
 const conversationSettingsSchema = z
   .object({
     isArchived: z.boolean().optional(),
@@ -471,6 +500,46 @@ export class ChatController {
     @Param("id", zodPipe(idSchema)) id: string,
   ) {
     return this.chat.retractPollVote(userId, id);
+  }
+
+  @Post("conversations/:id/messages/list")
+  createList(
+    @CurrentUserId() userId: string,
+    @Param("id", zodPipe(idSchema)) id: string,
+    @Body(zodPipe(createListSchema)) body: z.infer<typeof createListSchema>,
+  ) {
+    return this.chat.createList(userId, id, body);
+  }
+
+  @Put("lists/:id/entries/me")
+  upsertOwnListEntry(
+    @CurrentUserId() userId: string,
+    @Param("id", zodPipe(idSchema)) id: string,
+    @Body(zodPipe(upsertListEntrySchema))
+    body: z.infer<typeof upsertListEntrySchema>,
+  ) {
+    return this.chat.upsertOwnListEntry(userId, id, body);
+  }
+
+  @Patch("lists/:id/entries/:entryId")
+  updateListEntry(
+    @CurrentUserId() userId: string,
+    @Param("id", zodPipe(idSchema)) id: string,
+    @Param("entryId", zodPipe(idSchema)) entryId: string,
+    @Body(zodPipe(updateListEntrySchema))
+    body: z.infer<typeof updateListEntrySchema>,
+  ) {
+    return this.chat.updateListEntry(userId, id, entryId, body);
+  }
+
+  @Delete("lists/:id/entries/:entryId")
+  @HttpCode(200)
+  deleteListEntry(
+    @CurrentUserId() userId: string,
+    @Param("id", zodPipe(idSchema)) id: string,
+    @Param("entryId", zodPipe(idSchema)) entryId: string,
+  ) {
+    return this.chat.deleteListEntry(userId, id, entryId);
   }
 
   @Post("messages/:id/forward")
