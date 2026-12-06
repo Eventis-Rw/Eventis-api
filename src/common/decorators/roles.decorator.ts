@@ -27,6 +27,9 @@ export const CONSOLE_PERMISSIONS = [
   "chat:reports:manage",
   "chat:moderation:manage",
   "chat:analytics:view",
+  "live:host-requests:manage",
+  "live:catalog:manage",
+  "live:wallets:read",
 ] as const;
 
 export type ConsolePermission = (typeof CONSOLE_PERMISSIONS)[number];

@@ -114,6 +114,15 @@ const envSchema = z
       .enum(["true", "false"])
       .default("false")
       .transform((value) => value === "true"),
+
+    /** Gates the Live coins checkout route. Off until a real payment flow ships. */
+    LIVE_COINS_PURCHASE_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+
+    /** Hours a user must wait after a rejected go-live request before requesting again. */
+    LIVE_HOST_REQUEST_COOLDOWN_HOURS: z.coerce.number().int().min(0).default(24),
   })
   .refine(
     (e) => !(e.FINDLOVE_AGE_AUTO_APPROVE && e.NODE_ENV === "production"),

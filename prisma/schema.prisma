@@ -252,6 +252,9 @@ model User {
   eventInstallmentAuditLogs        EventInstallmentAuditLog[]     @relation("EventInstallmentAuditActor")
   eventInstallmentRefundsProcessed EventInstallmentRefund[]       @relation("EventInstallmentRefundProcessor")
   eventInstallmentLateFeeWaivers   EventInstallmentLateFee[]      @relation("EventInstallmentLateFeeWaiver")
+  liveHostRequests                 LiveHostRequest[]
+  liveCoinWallet                   LiveCoinWallet?
+  liveCoinLedgerEntries            LiveCoinLedgerEntry[]
 
   @@index([lastSeenAt], map: "users_last_seen_idx")
   @@index([consoleRoleId], map: "users_console_role_idx")
@@ -2285,4 +2288,104 @@ model MessageReaction {
   @@id([messageId, userId])
   @@index([userId])
   @@map("message_reactions")
+}
+
+// ---------- Live: host access requests + coins/gifts catalog ----------
+
+enum LiveHostRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REVOKED
+
+  @@map("live_host_request_status")
+}
+
+enum LiveCoinLedgerReason {
+  TOPUP
+  GIFT_SENT
+  GIFT_RECEIVED
+  ADMIN_ADJUSTMENT
+
+  @@map("live_coin_ledger_reason")
+}
+
+model LiveHostRequest {
+  id           String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String                @map("user_id") @db.Uuid
+  reason       String                @db.Text
+  status       LiveHostRequestStatus @default(PENDING)
+  adminNote    String?               @map("admin_note") @db.Text
+  reviewedById String?               @map("reviewed_by_id") @db.Uuid
+  reviewedAt   DateTime?             @map("reviewed_at") @db.Timestamptz(6)
+  createdAt    DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status], map: "live_host_requests_user_status_idx")
+  @@map("live_host_requests")
+}
+
+model LiveCoinPackage {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name        String   @db.VarChar(60)
+  coins       Int
+  priceMinor  BigInt   @map("price_minor")
+  currency    String   @default("RWF") @db.Char(3)
+  badge       String?  @db.VarChar(24)
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdById String?  @map("created_by_id") @db.Uuid
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([isActive, sortOrder], map: "live_coin_packages_active_sort_idx")
+  @@map("live_coin_packages")
+}
+
+model LiveGift {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name         String   @db.VarChar(60)
+  emoji        String?  @db.VarChar(16)
+  iconUrl      String?  @map("icon_url") @db.VarChar(500)
+  coinCost     Int      @map("coin_cost")
+  animationKey String?  @map("animation_key") @db.VarChar(60)
+  sortOrder    Int      @default(0) @map("sort_order")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdById  String?  @map("created_by_id") @db.Uuid
+  updatedById  String?  @map("updated_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([isActive, sortOrder], map: "live_gifts_active_sort_idx")
+  @@map("live_gifts")
+}
+
+model LiveCoinWallet {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @unique @map("user_id") @db.Uuid
+  balance   BigInt   @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("live_coin_wallets")
+}
+
+model LiveCoinLedgerEntry {
+  id              BigInt               @id @default(autoincrement())
+  userId          String               @map("user_id") @db.Uuid
+  delta           BigInt
+  reason          LiveCoinLedgerReason
+  paymentIntentId String?              @map("payment_intent_id") @db.Uuid
+  liveRoomId      String?              @map("live_room_id") @db.VarChar(80)
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt], map: "live_coin_ledger_user_created_idx")
+  @@map("live_coin_ledger_entries")
 }
