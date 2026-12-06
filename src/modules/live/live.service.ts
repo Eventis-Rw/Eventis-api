@@ -18,7 +18,14 @@ import { LiveHostAccessService } from "./host-access/index.js";
  */
 const LIVE_KEEPALIVE_MS = 120_000;
 
-type Room = { name: string; metadata?: string; numParticipants?: number };
+/**
+ * LiveKit's Twirp JSON responses use snake_case field names (confirmed against
+ * the live API — e.g. `num_participants`, not `numParticipants`), unlike the
+ * typical protobuf JSON camelCase convention. Reading the camelCase name here
+ * silently returns undefined, which is why the live directory previously
+ * never showed anyone as live no matter how many real participants a room had.
+ */
+type Room = { name: string; metadata?: string; num_participants?: number };
 type Listing = {
   id: string;
   host: { id: string; name: string; avatar?: string };
@@ -103,7 +110,7 @@ export class LiveService {
         return null;
       return {
         ...value,
-        viewers: Math.max(0, (room.numParticipants ?? 0) - 1),
+        viewers: Math.max(0, (room.num_participants ?? 0) - 1),
       };
     } catch {
       return null;
@@ -125,7 +132,7 @@ export class LiveService {
     const all = (result.rooms ?? [])
       .map((r) => ({
         listing: this.listing(r),
-        participants: r.numParticipants ?? 0,
+        participants: r.num_participants ?? 0,
       }))
       .filter((r) => r.listing);
     return {
@@ -278,12 +285,12 @@ export class LiveService {
       const people = await this.call<{
         participants?: {
           identity: string;
-          permission?: { canPublish?: boolean };
+          permission?: { can_publish?: boolean };
         }[];
       }>("ListParticipants", { room: id }, id);
       if (
         (people.participants ?? []).filter(
-          (p) => p.identity.startsWith("viewer-") && p.permission?.canPublish,
+          (p) => p.identity.startsWith("viewer-") && p.permission?.can_publish,
         ).length >= 4
       )
         throw AppError.forbidden("The guest stage is full.");

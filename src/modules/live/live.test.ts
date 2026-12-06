@@ -57,9 +57,9 @@ describe("real Live directory and media authorization", () => {
     const fetch = spyOn(globalThis, "fetch").mockResolvedValue(
       Response.json({
         rooms: [
-          { name: id, metadata: JSON.stringify(listing), numParticipants: 3 },
-          { name: id, metadata: JSON.stringify(listing), numParticipants: 0 },
-          { name: "foreign", metadata: "{}", numParticipants: 8 },
+          { name: id, metadata: JSON.stringify(listing), num_participants: 3 },
+          { name: id, metadata: JSON.stringify(listing), num_participants: 0 },
+          { name: "foreign", metadata: "{}", num_participants: 8 },
         ],
       }),
     );
@@ -77,7 +77,7 @@ describe("real Live directory and media authorization", () => {
       fetch.mockResolvedValueOnce(
         Response.json({
           rooms: [
-            { name: id, metadata: JSON.stringify(listing), numParticipants: 1 },
+            { name: id, metadata: JSON.stringify(listing), num_participants: 1 },
           ],
         }),
       );
