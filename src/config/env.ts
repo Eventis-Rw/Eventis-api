@@ -61,6 +61,18 @@ const envSchema = z
     PAYMENT_PROVIDER_API_KEY: optionalString,
     PAYMENT_WEBHOOK_SECRET: optionalString,
 
+    /**
+     * Paypack (https://docs.paypack.rw) — cash-in for Live coin purchases. Required
+     * together whenever LIVE_COINS_PURCHASE_ENABLED=true; see docs/guides/paypack-integration.md.
+     */
+    PAYPACK_CLIENT_ID: optionalString,
+    PAYPACK_CLIENT_SECRET: optionalString,
+    PAYPACK_BASE_URL: z.url().default("https://payments.paypack.rw/api"),
+    PAYPACK_WEBHOOK_SECRET: optionalString,
+    /** Sent as X-Webhook-Mode on every Paypack call. Paypack's docs do not state that
+     * "development" avoids moving real money — treat every call as live regardless. */
+    PAYPACK_WEBHOOK_MODE: z.enum(["development", "production"]).default("development"),
+
     /** `fake` for local/tests; `africas_talking` for real SMS via AT. */
     SMS_PROVIDER: z.enum(["fake", "africas_talking"]).default("fake"),
     AT_USERNAME: optionalString,
@@ -123,6 +135,31 @@ const envSchema = z
 
     /** Hours a user must wait after a rejected go-live request before requesting again. */
     LIVE_HOST_REQUEST_COOLDOWN_HOURS: z.coerce.number().int().min(0).default(24),
+
+    /**
+     * Gates creator cash-out (Paypack cash-out). Off until an admin-approval flow has been
+     * tested; see docs/guides/paypack-integration.md §4.
+     */
+    LIVE_WITHDRAWALS_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+
+    /**
+     * Seed value only for the admin-editable payout-rate setting (see
+     * LiveWithdrawalSettings.payoutRateMinor) — changing this after the settings row
+     * exists has no effect; use the admin dashboard instead (it re-prices every coin
+     * every user currently holds the moment it's saved, so it's deliberately not an
+     * env var anymore).
+     */
+    LIVE_COIN_PAYOUT_RATE_MINOR: z.coerce.number().int().min(0).default(100),
+
+    /**
+     * Seed value only for the admin-editable minimum-withdrawal setting (see
+     * LiveWithdrawalSettings) — changing this after the settings row exists has no
+     * effect; use the admin dashboard instead.
+     */
+    WITHDRAWAL_MIN_MINOR: z.coerce.number().int().min(0).default(5000),
   })
   .refine(
     (e) => !(e.FINDLOVE_AGE_AUTO_APPROVE && e.NODE_ENV === "production"),
@@ -151,6 +188,33 @@ const envSchema = z
       message:
         "PAYMENT_WEBHOOK_SECRET is required when using a real payment provider",
       path: ["PAYMENT_WEBHOOK_SECRET"],
+    },
+  )
+  .refine(
+    (e) =>
+      !e.LIVE_COINS_PURCHASE_ENABLED ||
+      Boolean(e.PAYPACK_CLIENT_ID && e.PAYPACK_CLIENT_SECRET && e.PAYPACK_WEBHOOK_SECRET),
+    {
+      message:
+        "PAYPACK_CLIENT_ID, PAYPACK_CLIENT_SECRET and PAYPACK_WEBHOOK_SECRET are required when LIVE_COINS_PURCHASE_ENABLED=true",
+      path: ["PAYPACK_CLIENT_ID"],
+    },
+  )
+  .refine(
+    (e) =>
+      !e.LIVE_WITHDRAWALS_ENABLED ||
+      Boolean(e.PAYPACK_CLIENT_ID && e.PAYPACK_CLIENT_SECRET && e.PAYPACK_WEBHOOK_SECRET),
+    {
+      message:
+        "PAYPACK_CLIENT_ID, PAYPACK_CLIENT_SECRET and PAYPACK_WEBHOOK_SECRET are required when LIVE_WITHDRAWALS_ENABLED=true",
+      path: ["PAYPACK_CLIENT_ID"],
+    },
+  )
+  .refine(
+    (e) => e.NODE_ENV !== "production" || e.PAYPACK_WEBHOOK_MODE === "production",
+    {
+      message: 'PAYPACK_WEBHOOK_MODE must be "production" in production',
+      path: ["PAYPACK_WEBHOOK_MODE"],
     },
   )
   .refine(

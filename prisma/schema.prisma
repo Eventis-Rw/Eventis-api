@@ -265,6 +265,12 @@ model User {
   liveHostRequests                 LiveHostRequest[]
   liveCoinWallet                   LiveCoinWallet?
   liveCoinLedgerEntries            LiveCoinLedgerEntry[]
+  liveCoinPurchaseIntents          LiveCoinPurchaseIntent[]
+  liveCreatorWallet                LiveCreatorWallet?
+  liveCreatorLedgerEntries         LiveCreatorLedgerEntry[]
+  liveWithdrawalRequests           LiveWithdrawalRequest[] @relation("LiveWithdrawalRequester")
+  liveWithdrawalRequestsReviewed   LiveWithdrawalRequest[] @relation("LiveWithdrawalReviewer")
+  liveGiftRevenueShares            LiveGiftRevenueShare[]
 
   @@index([lastSeenAt], map: "users_last_seen_idx")
   @@index([consoleRoleId], map: "users_console_role_idx")
@@ -1081,21 +1087,27 @@ model ManualPaymentSubmission {
 }
 
 model ProviderWebhookEvent {
-  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  provider        String    @db.VarChar(30)
-  providerEventId String    @map("provider_event_id") @db.VarChar(160)
-  paymentIntentId String?   @map("payment_intent_id") @db.Uuid
-  eventType       String    @map("event_type") @db.VarChar(80)
-  payload         Json
-  signatureValid  Boolean   @map("signature_valid")
-  processedAt     DateTime? @map("processed_at") @db.Timestamptz(6)
-  processingError String?   @map("processing_error") @db.VarChar(500)
-  receivedAt      DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
+  id                       String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  provider                 String    @db.VarChar(30)
+  providerEventId          String    @map("provider_event_id") @db.VarChar(160)
+  paymentIntentId          String?   @map("payment_intent_id") @db.Uuid
+  liveCoinPurchaseIntentId String?   @map("live_coin_purchase_intent_id") @db.Uuid
+  liveWithdrawalRequestId  String?   @map("live_withdrawal_request_id") @db.Uuid
+  eventType                String    @map("event_type") @db.VarChar(80)
+  payload                  Json
+  signatureValid           Boolean   @map("signature_valid")
+  processedAt              DateTime? @map("processed_at") @db.Timestamptz(6)
+  processingError          String?   @map("processing_error") @db.VarChar(500)
+  receivedAt               DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
 
-  paymentIntent PaymentIntent? @relation(fields: [paymentIntentId], references: [id], onDelete: SetNull)
+  paymentIntent          PaymentIntent?          @relation(fields: [paymentIntentId], references: [id], onDelete: SetNull)
+  liveCoinPurchaseIntent LiveCoinPurchaseIntent? @relation(fields: [liveCoinPurchaseIntentId], references: [id], onDelete: SetNull)
+  liveWithdrawalRequest  LiveWithdrawalRequest?  @relation(fields: [liveWithdrawalRequestId], references: [id], onDelete: SetNull)
 
   @@unique([provider, providerEventId], map: "provider_webhook_events_provider_event_unique")
   @@index([paymentIntentId, receivedAt], map: "provider_webhook_events_payment_idx")
+  @@index([liveCoinPurchaseIntentId, receivedAt], map: "provider_webhook_events_live_coin_purchase_idx")
+  @@index([liveWithdrawalRequestId, receivedAt], map: "provider_webhook_events_live_withdrawal_idx")
   @@map("provider_webhook_events")
 }
 
@@ -2366,6 +2378,9 @@ enum LiveCoinLedgerReason {
   TOPUP
   GIFT_SENT
   GIFT_RECEIVED
+  WITHDRAWAL_HOLD // available -> pending, cash-out requested
+  WITHDRAWAL_RELEASE // pending -> available, cash-out rejected/failed
+  WITHDRAWAL_PAID // pending removed, cash-out succeeded
   ADMIN_ADJUSTMENT
 
   @@map("live_coin_ledger_reason")
@@ -2402,6 +2417,8 @@ model LiveCoinPackage {
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  purchaseIntents LiveCoinPurchaseIntent[]
+
   @@index([isActive, sortOrder], map: "live_coin_packages_active_sort_idx")
   @@map("live_coin_packages")
 }
@@ -2425,11 +2442,18 @@ model LiveGift {
 }
 
 model LiveCoinWallet {
-  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId    String   @unique @map("user_id") @db.Uuid
-  balance   BigInt   @default(0)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String   @unique @map("user_id") @db.Uuid
+  balance      BigInt   @default(0)
+  pendingCoins BigInt   @default(0) @map("pending_coins")
+  // FRW-minor-unit earnings from live gift revenue, entirely separate from `balance`
+  // (spendable coins, bought or sent-on). Credited only by LiveGiftRevenueShare at
+  // gift-send time; read/held/debited only by the withdrawal flow. See
+  // LiveGiftDistribution's doc comment and withdrawals.service.ts.
+  earningsMinor        BigInt @default(0) @map("earnings_minor")
+  pendingEarningsMinor BigInt @default(0) @map("pending_earnings_minor")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -2437,16 +2461,252 @@ model LiveCoinWallet {
 }
 
 model LiveCoinLedgerEntry {
-  id              BigInt               @id @default(autoincrement())
-  userId          String               @map("user_id") @db.Uuid
-  delta           BigInt
-  reason          LiveCoinLedgerReason
-  paymentIntentId String?              @map("payment_intent_id") @db.Uuid
-  liveRoomId      String?              @map("live_room_id") @db.VarChar(80)
-  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  id                  BigInt               @id @default(autoincrement())
+  userId              String               @map("user_id") @db.Uuid
+  delta               BigInt
+  reason              LiveCoinLedgerReason
+  paymentIntentId     String?              @map("payment_intent_id") @db.Uuid
+  liveRoomId          String?              @map("live_room_id") @db.VarChar(80)
+  withdrawalRequestId String?              @map("withdrawal_request_id") @db.Uuid
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user              User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  withdrawalRequest LiveWithdrawalRequest? @relation(fields: [withdrawalRequestId], references: [id], onDelete: SetNull)
 
   @@index([userId, createdAt], map: "live_coin_ledger_user_created_idx")
   @@map("live_coin_ledger_entries")
+}
+
+// ---------- Live coins: Paypack cash-in purchase ----------
+
+enum LiveCoinPurchaseStatus {
+  CREATED // our row exists, Paypack not yet called
+  PENDING // Paypack cash-in requested, awaiting the user's mobile-money confirmation
+  UNKNOWN // the cash-in call did not return a confirmed result (e.g. network/timeout) — never auto-retried, see docs/runbooks
+  SUCCEEDED
+  FAILED
+  EXPIRED
+  CANCELLED
+
+  @@map("live_coin_purchase_status")
+}
+
+model LiveCoinPurchaseIntent {
+  id             String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String                 @map("user_id") @db.Uuid
+  packageId      String                 @map("package_id") @db.Uuid
+  coins          Int
+  amountMinor    BigInt                 @map("amount_minor")
+  currency       String                 @default("RWF") @db.Char(3)
+  phoneNumber    String                 @map("phone_number") @db.VarChar(20)
+  status         LiveCoinPurchaseStatus @default(CREATED)
+  paypackRef     String?                @unique @map("paypack_ref") @db.VarChar(64)
+  idempotencyKey String                 @map("idempotency_key") @db.VarChar(64)
+  failureReason  String?                @map("failure_reason") @db.VarChar(500)
+  expiresAt      DateTime               @map("expires_at") @db.Timestamptz(6)
+  paidAt         DateTime?              @map("paid_at") @db.Timestamptz(6)
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user     User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  package  LiveCoinPackage        @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  webhooks ProviderWebhookEvent[]
+
+  @@unique([userId, idempotencyKey], map: "live_coin_purchase_intents_user_idempotency_unique")
+  @@index([status], map: "live_coin_purchase_intents_status_idx")
+  @@map("live_coin_purchase_intents")
+}
+
+// ---------- Live coins: creator earnings & withdrawals (Paypack cash-out) ----------
+//
+// LEGACY / UNUSED: LiveCreatorWallet and LiveCreatorLedgerEntry below implemented an
+// earlier design where only coins received as gifts (not purchased coins) could be
+// cashed out, gated to approved hosts only. That's been superseded: any user's full
+// LiveCoinWallet.balance (bought or gifted) is now directly withdrawable by anyone — see
+// LiveCoinWallet.pendingCoins and the WITHDRAWAL_* LiveCoinLedgerReason values above, and
+// withdrawals.repository.ts. These two models are kept only to avoid a destructive
+// migration; nothing in the app writes to them anymore.
+
+model LiveCreatorWallet {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId              String   @unique @map("user_id") @db.Uuid
+  availableMinor      BigInt   @default(0) @map("available_minor")
+  pendingMinor        BigInt   @default(0) @map("pending_minor")
+  lifetimeEarnedMinor BigInt   @default(0) @map("lifetime_earned_minor")
+  currency            String   @default("RWF") @db.Char(3)
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("live_creator_wallets")
+}
+
+enum LiveCreatorLedgerReason {
+  GIFT_EARNING // a gift was received
+  WITHDRAWAL_HOLD // available -> pending, withdrawal requested
+  WITHDRAWAL_RELEASE // pending -> available, withdrawal rejected/failed
+  WITHDRAWAL_PAID // pending removed, cash-out succeeded
+  ADMIN_ADJUSTMENT
+
+  @@map("live_creator_ledger_reason")
+}
+
+model LiveCreatorLedgerEntry {
+  id                  BigInt                  @id @default(autoincrement())
+  userId              String                  @map("user_id") @db.Uuid
+  reason              LiveCreatorLedgerReason
+  deltaAvailableMinor BigInt                  @map("delta_available_minor")
+  deltaPendingMinor   BigInt                  @map("delta_pending_minor")
+  giftLedgerEntryId   BigInt?                 @map("gift_ledger_entry_id")
+  withdrawalRequestId String?                 @map("withdrawal_request_id") @db.Uuid
+  createdAt           DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt], map: "live_creator_ledger_user_created_idx")
+  @@map("live_creator_ledger_entries")
+}
+
+enum LiveWithdrawalStatus {
+  PENDING // awaiting admin review
+  PROCESSING // approved, Paypack cash-out requested, awaiting confirmation
+  PAID
+  REJECTED
+  FAILED // Paypack reported failure (or the request errored before reaching Paypack); balance restored
+
+  @@map("live_withdrawal_status")
+}
+
+model LiveWithdrawalRequest {
+  id             String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String               @map("user_id") @db.Uuid
+  coins          BigInt
+  amountMinor    BigInt               @map("amount_minor")
+  feeMinor       BigInt               @default(0) @map("fee_minor")
+  netAmountMinor BigInt               @map("net_amount_minor")
+  currency       String               @default("RWF") @db.Char(3)
+  phoneNumber    String               @map("phone_number") @db.VarChar(20)
+  status         LiveWithdrawalStatus @default(PENDING)
+  paypackRef     String?              @unique @map("paypack_ref") @db.VarChar(64)
+  idempotencyKey String               @map("idempotency_key") @db.VarChar(64)
+  reviewedById   String?              @map("reviewed_by_id") @db.Uuid
+  reviewedAt     DateTime?            @map("reviewed_at") @db.Timestamptz(6)
+  adminNote      String?              @map("admin_note") @db.Text
+  failureReason  String?              @map("failure_reason") @db.VarChar(500)
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user          User                   @relation("LiveWithdrawalRequester", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy    User?                  @relation("LiveWithdrawalReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  ledgerEntries LiveCoinLedgerEntry[]
+  webhooks      ProviderWebhookEvent[]
+
+  @@unique([userId, idempotencyKey], map: "live_withdrawal_requests_user_idempotency_unique")
+  @@index([status], map: "live_withdrawal_requests_status_idx")
+  @@map("live_withdrawal_requests")
+}
+
+// Admin-editable floor for how little money a cash-out request may be for, the
+// coin-to-FRW exchange rate withdrawals are paid out at, and the platform's cut of
+// every live gift's FRW value — singleton row, same pattern as EventisGlobalSettings.
+// Seeded by migration; WITHDRAWAL_MIN_MINOR in env only supplies minWithdrawalMinor's
+// initial seed value, not a runtime fallback. Changing payoutRateMinor re-prices every
+// coin every user currently holds the moment it's saved; changing platformFeePercent
+// applies only to gifts sent from then on (past LiveGiftDistribution rows are frozen,
+// never recomputed) — every change to either is written to AuditLog (subjectType
+// "LiveWithdrawalSettings") alongside the before/after value, so there's a record of
+// exactly when and by whom.
+model LiveWithdrawalSettings {
+  id                 String   @id @default("global")
+  minWithdrawalMinor BigInt   @default(5000) @map("min_withdrawal_minor")
+  payoutRateMinor    Int      @default(100) @map("payout_rate_minor")
+  // Whole percent (0-100) of every gift's FRW value the platform keeps. The host/
+  // co-host pool is always the derived complement (100 - platformFeePercent), never
+  // stored independently, so "percentages total exactly 100%" holds by construction.
+  platformFeePercent Int      @default(20) @map("platform_fee_percent")
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById        String?  @map("updated_by_id") @db.Uuid
+
+  @@map("live_withdrawal_settings")
+}
+
+// Per-room, host-chosen revenue-sharing policy: whether approved co-hosts get a cut of
+// gift revenue at all. liveRoomId is free text (an external LiveKit room id), matching
+// every other table in this module — there is no persisted "LiveRoom" entity. Default
+// (no row yet) is false: a host keeps 100% of their pool until they explicitly opt in.
+// Read live at gift-send time and frozen into that gift's LiveGiftDistribution row, so
+// toggling this never retroactively changes a gift that already landed.
+model LiveRoomRevenuePolicy {
+  liveRoomId       String   @id @map("live_room_id") @db.VarChar(80)
+  hostId           String   @map("host_id") @db.Uuid
+  shareWithCoHosts Boolean  @default(false) @map("share_with_co_hosts")
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("live_room_revenue_policies")
+}
+
+// ---------- Live gift revenue sharing (moves real money into LiveCoinWallet.earningsMinor) ----------
+//
+// Every gift generates exactly one LiveGiftDistribution row, always — not just when
+// co-hosts are present. Its FRW-equivalent value (coinCost × payoutRateMinor, frozen at
+// send time) splits into a platform share (platformFeePercent, frozen) and a host pool
+// (the complement). The host pool goes 100% to the host unless the room's
+// LiveRoomRevenuePolicy had shareWithCoHosts on AND co-hosts were present at send time,
+// in which case it splits evenly across the host and every co-host (one
+// LiveGiftRevenueShare row per earner — co-hosts present but unpaid are recorded in
+// coHostIds for audit, not as zero-amount share rows). This credits
+// LiveCoinWallet.earningsMinor directly — gifts no longer credit the recipient's
+// spendable `balance` at all (see live-coins.repository.ts's sendGift). Eligibility and
+// the split are locked in here and are never revised when someone later joins or leaves
+// the stage, or when the policy/platform fee later changes. clientTransactionId is the
+// idempotency anchor for the gift-send request itself.
+model LiveGiftDistribution {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  liveRoomId         String   @map("live_room_id") @db.VarChar(80)
+  giftId             String   @map("gift_id") @db.Uuid
+  senderId           String   @map("sender_id") @db.Uuid
+  hostId             String   @map("host_id") @db.Uuid
+  clientTransactionId String  @map("client_transaction_id") @db.VarChar(80)
+  coinCost           Int      @map("coin_cost")
+  payoutRateMinor    Int      @map("payout_rate_minor")
+  totalAmountMinor   BigInt   @map("total_amount_minor")
+  currency           String   @default("RWF") @db.Char(3)
+  platformFeePercent Int      @map("platform_fee_percent")
+  shareWithCoHosts   Boolean  @map("share_with_co_hosts")
+  // Co-host user ids present on stage at send time, whether or not they earned a
+  // share (audit trail only — see shares below for who actually got paid).
+  coHostIds          String[] @map("co_host_ids")
+  participantCount   Int      @map("participant_count")
+  platformShareMinor BigInt   @map("platform_share_minor")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  shares LiveGiftRevenueShare[]
+
+  @@unique([senderId, clientTransactionId], map: "live_gift_distributions_sender_transaction_unique")
+  @@index([liveRoomId, createdAt], map: "live_gift_distributions_room_created_idx")
+  @@index([hostId, createdAt], map: "live_gift_distributions_host_created_idx")
+  @@map("live_gift_distributions")
+}
+
+enum LiveGiftRevenueRole {
+  HOST
+  COHOST
+
+  @@map("live_gift_revenue_role")
+}
+
+model LiveGiftRevenueShare {
+  id             String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  distributionId String               @map("distribution_id") @db.Uuid
+  userId         String               @map("user_id") @db.Uuid
+  role           LiveGiftRevenueRole
+  amountMinor    BigInt               @map("amount_minor")
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  distribution LiveGiftDistribution @relation(fields: [distributionId], references: [id], onDelete: Cascade)
+  user         User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt], map: "live_gift_revenue_shares_user_created_idx")
+  @@map("live_gift_revenue_shares")
 }

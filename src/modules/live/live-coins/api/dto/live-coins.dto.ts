@@ -60,3 +60,58 @@ export const listWalletsDto = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
 export type ListWalletsDto = z.infer<typeof listWalletsDto>;
+
+export const listPurchasesDto = z.object({
+  status: z.enum(["CREATED", "PENDING", "UNKNOWN", "SUCCEEDED", "FAILED", "EXPIRED", "CANCELLED"]).optional(),
+  q: z.string().trim().min(1).max(160).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+export type ListPurchasesDto = z.infer<typeof listPurchasesDto>;
+
+export const checkoutDto = z
+  .object({
+    package_id: z.uuid(),
+    phone_number: z.string().trim().min(9).max(20),
+  })
+  .strict();
+export type CheckoutDto = z.infer<typeof checkoutDto>;
+
+export const sendGiftDto = z
+  .object({
+    gift_id: z.uuid(),
+    recipient_user_id: z.uuid(),
+    live_room_id: z.string().trim().min(1).max(80),
+    transaction_id: z.string().trim().min(8).max(80),
+  })
+  .strict();
+export type SendGiftDto = z.infer<typeof sendGiftDto>;
+
+export const setRevenuePolicyDto = z
+  .object({
+    live_room_id: z.string().trim().min(1).max(80),
+    share_with_co_hosts: z.boolean(),
+  })
+  .strict();
+export type SetRevenuePolicyDto = z.infer<typeof setRevenuePolicyDto>;
+
+const paypackTransactionStatus = z.enum(["pending", "successful", "success", "failed"]);
+
+export const paypackWebhookDto = z.object({
+  event_id: z.string().trim().min(1).max(160),
+  kind: z.string().trim().min(1).max(80),
+  created_at: z.string().trim().min(1),
+  data: z.object({
+    ref: z.string().trim().min(1).max(64),
+    kind: z.enum(["CASHIN", "CASHOUT"]),
+    fee: z.number(),
+    merchant: z.string().trim().min(1).max(64),
+    client: z.string().trim().min(1).max(32),
+    amount: z.number(),
+    provider: z.string().trim().max(32).optional(),
+    status: paypackTransactionStatus,
+    created_at: z.string().trim().min(1),
+    processed_at: z.string().trim().min(1),
+  }),
+});
+export type PaypackWebhookDto = z.infer<typeof paypackWebhookDto>;

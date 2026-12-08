@@ -5,6 +5,7 @@ import {
   Get,
   Module,
   Param,
+  Patch,
   Post,
   UseGuards,
 } from "@nestjs/common";
@@ -22,11 +23,15 @@ import { PlatformModule } from "../platform/index.js";
 
 import { HostAccessModule } from "./host-access/index.js";
 import { LiveCoinsModule } from "./live-coins/index.js";
+import { LiveDirectoryModule } from "./live-directory/index.js";
 import { GROUP_CALL_ROOM_RE, LiveService } from "./live.service.js";
 const startSchema = z.object({
   title: z.string().trim().min(1).max(80),
   mode: z.enum(["video", "voice"]),
   chatEnabled: z.boolean().default(true),
+});
+const topicSchema = z.object({
+  title: z.string().trim().max(80),
 });
 @Controller({ path: "live", version: "1" })
 @UseGuards(AuthGuard)
@@ -72,6 +77,13 @@ export class LiveController {
   ) {
     return this.live.end(id, user.userId);
   }
+  @Patch("rooms/:id/topic") updateTopic(
+    @Param("id") id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(zodPipe(topicSchema)) body: z.infer<typeof topicSchema>,
+  ) {
+    return this.live.updateTopic(id, user.userId, body.title);
+  }
   @Post("rooms/:id/heartbeat") heartbeat(
     @Param("id") id: string,
     @CurrentUser() user: AuthenticatedUser,
@@ -95,7 +107,7 @@ export class LiveController {
   }
 }
 @Module({
-  imports: [IdentityModule, PlatformModule, HostAccessModule, LiveCoinsModule],
+  imports: [IdentityModule, PlatformModule, HostAccessModule, LiveDirectoryModule, LiveCoinsModule],
   controllers: [LiveController],
   providers: [LiveService],
 })
