@@ -329,6 +329,7 @@ export const openApiDocument = {
     { name: "Analytics", description: "Event performance tracking and organizer analytics" },
     { name: "Organisations", description: "Organiser profiles, verification, subscriptions and promotions" },
     { name: "Support", description: "Support uploads and report management" },
+    { name: "Live", description: "Live rooms, host access requests, coin purchases (Paypack cash-in) and virtual gifts" },
   ],
   paths: controllerPaths(paths),
   components: {

@@ -10,7 +10,11 @@ import type {
   UpdatePackageDto,
 } from "../api/dto/live-coins.dto.js";
 import { giftHasVisual, hasDuplicateIds } from "../domain/live-coins.js";
-import { LiveCoinsRepository, type PageFilters } from "../infrastructure/live-coins.repository.js";
+import {
+  LiveCoinsRepository,
+  type PageFilters,
+  type PurchaseIntentPageFilters,
+} from "../infrastructure/live-coins.repository.js";
 
 export interface UploadedIconFile {
   readonly filename: string;
@@ -176,5 +180,9 @@ export class LiveCoinsAdminService {
 
   listWallets(filters: PageFilters) {
     return this.repo.listWallets(filters);
+  }
+
+  listPurchases(filters: PurchaseIntentPageFilters) {
+    return this.repo.listPurchaseIntents(filters);
   }
 }

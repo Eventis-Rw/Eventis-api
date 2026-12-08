@@ -78,7 +78,7 @@ async function bootstrap(): Promise<void> {
   await app.register(cors as unknown as FastifyPlugin, {
     origin: corsOrigins.length > 0 ? corsOrigins : process.env.NODE_ENV !== "production",
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", REQUEST_ID_HEADER],
+    allowedHeaders: ["Content-Type", "Authorization", REQUEST_ID_HEADER, "Idempotency-Key"],
   });
   await app.register(multipart as unknown as FastifyPlugin, {
     limits: {
