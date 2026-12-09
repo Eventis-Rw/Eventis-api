@@ -160,6 +160,18 @@ const envSchema = z
      * effect; use the admin dashboard instead.
      */
     WITHDRAWAL_MIN_MINOR: z.coerce.number().int().min(0).default(5000),
+
+    /**
+     * How old a still-pending coin purchase must be before the automatic
+     * reconciliation sweep (worker.ts) will re-check it against Paypack — kept
+     * longer than the mobile app's own ~2-minute payment-status poll window so the
+     * sweep only picks up purchases that poll genuinely missed (a closed app, a
+     * failed webhook), not ones already being handled.
+     */
+    LIVE_COINS_RECONCILIATION_STALE_AFTER_MINUTES: z.coerce.number().int().min(1).default(5),
+
+    /** How often the automatic reconciliation sweep runs. */
+    LIVE_COINS_RECONCILIATION_INTERVAL_MINUTES: z.coerce.number().int().min(1).default(15),
   })
   .refine(
     (e) => !(e.FINDLOVE_AGE_AUTO_APPROVE && e.NODE_ENV === "production"),

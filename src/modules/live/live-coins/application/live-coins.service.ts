@@ -427,7 +427,7 @@ export class LiveCoinsService {
         return { received: true, duplicate: false };
       }
 
-      if (Number(intent.amountMinor) !== body.data.amount) {
+      if (Number(intent.amountMinor) !== body.data.amount) { // money-guard: equality check against Paypack's own numeric field, not money arithmetic
         throw AppError.validation({
           amount: ["Webhook amount does not match the purchase amount"],
         });

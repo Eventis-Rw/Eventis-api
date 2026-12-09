@@ -2505,6 +2505,12 @@ model LiveCoinPurchaseIntent {
   failureReason  String?                @map("failure_reason") @db.VarChar(500)
   expiresAt      DateTime               @map("expires_at") @db.Timestamptz(6)
   paidAt         DateTime?              @map("paid_at") @db.Timestamptz(6)
+  // Set only when this purchase was completed via the admin reconciliation flow
+  // (manual "Reconcile Payment" action or the automatic stale-purchase sweep),
+  // as opposed to the normal webhook/poll path. `reconciledByAdminId` is null for
+  // the automatic sweep and for every purchase that completed normally.
+  reconciledAt        DateTime? @map("reconciled_at") @db.Timestamptz(6)
+  reconciledByAdminId String?   @map("reconciled_by_admin_id") @db.Uuid
   createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
 

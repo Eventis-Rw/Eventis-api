@@ -1,5 +1,6 @@
 import { toWire } from "@eventis/contracts";
 
+import type { PurchaseVerdict } from "../domain/purchase-verdict.js";
 import { toPublicPurchaseStatus } from "../domain/purchase.js";
 import type {
   AdminPurchaseIntentRecord,
@@ -9,6 +10,7 @@ import type {
   LiveCoinWalletRecord,
   LiveGiftRecord,
   MyRevenueSummaryRecord,
+  PurchaseReconciliationStats,
   RoomRevenueRecord,
 } from "../domain/records.js";
 
@@ -86,9 +88,56 @@ export function toAdminPurchaseResponse(row: AdminPurchaseIntentRecord) {
   };
 }
 
+export function toReconciliationItemResponse(row: AdminPurchaseIntentRecord) {
+  return {
+    ...toAdminPurchaseResponse(row),
+    walletCredited: row.status === "SUCCEEDED" && row.paidAt !== null,
+    reconciledAt: row.reconciledAt?.toISOString() ?? null,
+    reconciledByAdminId: row.reconciledByAdminId,
+  };
+}
+
+export function toReconciliationListResponse(
+  page: { items: AdminPurchaseIntentRecord[]; total: number; stats: PurchaseReconciliationStats },
+  query: { page: number; pageSize: number },
+) {
+  return {
+    items: page.items.map(toReconciliationItemResponse),
+    total: page.total,
+    page: query.page,
+    pageSize: query.pageSize,
+    stats: page.stats,
+  };
+}
+
+export function toPurchaseStatusResponse(row: LiveCoinPurchaseIntentRecord) {
+  return {
+    id: row.id,
+    status: toPublicPurchaseStatus(row.status),
+    coins: row.coins,
+    amountMinor: toWire(row.amountMinor),
+    currency: row.currency,
+    paypackRef: row.paypackRef,
+    failureReason: row.failureReason,
+    walletCredited: row.status === "SUCCEEDED" && row.paidAt !== null,
+    reconciledAt: row.reconciledAt?.toISOString() ?? null,
+    reconciledByAdminId: row.reconciledByAdminId,
+  };
+}
+
+export function toPurchaseVerdictResponse(verdict: PurchaseVerdict) {
+  return {
+    verdict: verdict.kind,
+    paypackStatus: verdict.paypackStatus ?? null,
+    paypackAmount: verdict.paypackAmount ?? null,
+    paypackKind: verdict.paypackKind ?? null,
+    detail: verdict.detail ?? null,
+  };
+}
+
 function sharePercent(amountMinor: bigint, totalMinor: bigint): number {
   if (totalMinor <= 0n) return 0;
-  return Math.round((Number(amountMinor) / Number(totalMinor)) * 10000) / 100;
+  return Math.round((Number(amountMinor) / Number(totalMinor)) * 10000) / 100; // money-guard: display-only percentage, not a credited amount
 }
 
 export function toMyRevenueResponse(
