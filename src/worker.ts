@@ -13,6 +13,7 @@ import {
   runtimeVersion,
 } from "./infrastructure/runtime/runtime.js";
 import { EngagementService } from "./modules/engagement/index.js";
+import { LiveCoinsReconciliationService } from "./modules/live/live-coins/application/live-coins-reconciliation.service.js";
 import { AccountPurgeService } from "./modules/settings/index.js";
 
 
@@ -57,6 +58,24 @@ async function bootstrap(): Promise<void> {
   };
   await runAccountPurge();
   setInterval(() => void runAccountPurge(), 15 * 60 * 1000);
+
+  const env = app.get<Env>(ENV);
+  const reconciliation = app.get(LiveCoinsReconciliationService);
+  let reconciling = false;
+  const runReconciliationSweep = async () => {
+    if (reconciling) return;
+    reconciling = true;
+    try {
+      const cutoff = new Date(Date.now() - env.LIVE_COINS_RECONCILIATION_STALE_AFTER_MINUTES * 60 * 1000);
+      await reconciliation.sweepStalePendingPurchases(cutoff);
+    } catch (error) {
+      logger.error("Could not run the live coin purchase reconciliation sweep", error);
+    } finally {
+      reconciling = false;
+    }
+  };
+  await runReconciliationSweep();
+  setInterval(() => void runReconciliationSweep(), env.LIVE_COINS_RECONCILIATION_INTERVAL_MINUTES * 60 * 1000);
 }
 
 void bootstrap();

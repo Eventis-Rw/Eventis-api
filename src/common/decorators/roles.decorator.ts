@@ -32,6 +32,7 @@ export const CONSOLE_PERMISSIONS = [
   "live:wallets:read",
   "live:transactions:read",
   "live:withdrawals:manage",
+  "live:reconciliation:manage",
 ] as const;
 
 export type ConsolePermission = (typeof CONSOLE_PERMISSIONS)[number];

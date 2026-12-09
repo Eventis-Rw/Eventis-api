@@ -13,6 +13,7 @@ import type {
   LiveCoinWalletRecord,
   LiveGiftRecord,
   MyRevenueSummaryRecord,
+  PurchaseReconciliationStats,
   RoomRevenueRecord,
 } from "../domain/records.js";
 
@@ -33,6 +34,20 @@ export interface PageFilters {
 
 export interface PurchaseIntentPageFilters extends PageFilters {
   readonly status?: LiveCoinPurchaseIntentRecord["status"] | undefined;
+  readonly from?: Date | undefined;
+  readonly to?: Date | undefined;
+  /** Non-terminal and either past its own expiry or already flagged by a
+   * reconciliation-sweep mismatch — see `purchaseWhereRequiresInvestigation`. */
+  readonly requiresInvestigation?: boolean | undefined;
+}
+
+const NON_TERMINAL_PURCHASE_STATUSES = ["CREATED", "PENDING", "UNKNOWN"] as const;
+
+function purchaseWhereRequiresInvestigation(now: Date): Prisma.LiveCoinPurchaseIntentWhereInput {
+  return {
+    status: { in: [...NON_TERMINAL_PURCHASE_STATUSES] },
+    OR: [{ expiresAt: { lt: now } }, { failureReason: { not: null } }],
+  };
 }
 
 /**
@@ -182,27 +197,42 @@ export class LiveCoinsRepository {
 
   async listPurchaseIntents(
     filters: PurchaseIntentPageFilters,
+    now: Date,
   ): Promise<{ items: AdminPurchaseIntentRecord[]; total: number }> {
-    const where: Prisma.LiveCoinPurchaseIntentWhereInput = {
-      ...(filters.status ? { status: filters.status } : {}),
-      ...(filters.q
-        ? {
-            OR: [
-              { phoneNumber: { contains: filters.q } },
-              { paypackRef: { contains: filters.q, mode: "insensitive" } },
-              {
-                user: {
-                  OR: [
-                    { displayName: { contains: filters.q, mode: "insensitive" } },
-                    { email: { contains: filters.q, mode: "insensitive" } },
-                    { phone: { contains: filters.q } },
-                  ],
-                },
-              },
-            ],
-          }
-        : {}),
-    };
+    const and: Prisma.LiveCoinPurchaseIntentWhereInput[] = [];
+    // `requiresInvestigation` and a plain `status` filter both set `status`, and
+    // each of these conditions carries its own `OR` — kept in a Prisma `AND` array
+    // (rather than spread into one object) so they never clobber each other.
+    if (filters.status) and.push({ status: filters.status });
+    if (filters.q) {
+      and.push({
+        OR: [
+          { phoneNumber: { contains: filters.q } },
+          { paypackRef: { contains: filters.q, mode: "insensitive" } },
+          {
+            user: {
+              OR: [
+                { displayName: { contains: filters.q, mode: "insensitive" } },
+                { email: { contains: filters.q, mode: "insensitive" } },
+                { phone: { contains: filters.q } },
+              ],
+            },
+          },
+        ],
+      });
+    }
+    if (filters.from || filters.to) {
+      and.push({
+        createdAt: {
+          ...(filters.from ? { gte: filters.from } : {}),
+          ...(filters.to ? { lte: filters.to } : {}),
+        },
+      });
+    }
+    if (filters.requiresInvestigation) {
+      and.push(purchaseWhereRequiresInvestigation(now));
+    }
+    const where: Prisma.LiveCoinPurchaseIntentWhereInput = and.length ? { AND: and } : {};
     const [items, total] = await Promise.all([
       this.db.liveCoinPurchaseIntent.findMany({
         where,
@@ -220,21 +250,49 @@ export class LiveCoinsRepository {
   }
 
   auditLog(data: {
-    actorId: string;
+    actorId: string | null;
+    actorRole?: string;
     action: string;
-    subjectType: "LiveCoinPackage" | "LiveGift";
+    subjectType: "LiveCoinPackage" | "LiveGift" | "LiveCoinPurchaseIntent";
     subjectId: string;
     changes: Prisma.InputJsonValue;
   }): Promise<unknown> {
     return this.db.auditLog.create({
       data: {
         actorId: data.actorId,
-        actorRole: "admin",
+        actorRole: data.actorRole ?? "admin",
         action: data.action,
         subjectType: data.subjectType,
         subjectId: data.subjectId,
         changes: data.changes,
       },
+    });
+  }
+
+  async purchaseStats(now: Date): Promise<PurchaseReconciliationStats> {
+    const [pending, succeeded, failed, requiresInvestigation, reconciled] = await Promise.all([
+      this.db.liveCoinPurchaseIntent.count({ where: { status: { in: [...NON_TERMINAL_PURCHASE_STATUSES] } } }),
+      this.db.liveCoinPurchaseIntent.count({ where: { status: "SUCCEEDED" } }),
+      this.db.liveCoinPurchaseIntent.count({ where: { status: { in: ["FAILED", "EXPIRED", "CANCELLED"] } } }),
+      this.db.liveCoinPurchaseIntent.count({ where: purchaseWhereRequiresInvestigation(now) }),
+      this.db.liveCoinPurchaseIntent.count({ where: { reconciledAt: { not: null } } }),
+    ]);
+    return { pending, succeeded, failed, requiresInvestigation, reconciled };
+  }
+
+  /** Non-terminal, has a Paypack ref to check, and old enough that it's past both
+   * the mobile app's own ~2-minute poll window and simple in-flight latency — the
+   * scheduled reconciliation sweep's input. Ordered oldest-first and capped so one
+   * run never issues an unbounded number of Paypack calls. */
+  findStalePendingIntents(cutoff: Date, limit: number): Promise<LiveCoinPurchaseIntentRecord[]> {
+    return this.db.liveCoinPurchaseIntent.findMany({
+      where: {
+        status: { in: [...NON_TERMINAL_PURCHASE_STATUSES] },
+        paypackRef: { not: null },
+        createdAt: { lt: cutoff },
+      },
+      orderBy: { createdAt: "asc" },
+      take: limit,
     });
   }
 
@@ -287,15 +345,27 @@ export class LiveCoinsRepository {
    * Transitions an intent to SUCCEEDED and credits the wallet, atomically and exactly
    * once — safe to call concurrently from both the webhook handler and a status poll.
    * Returns `credited: false` if another caller already completed this (idempotent no-op).
+   *
+   * `reconciliation` is passed only by the admin reconcile action and the automatic
+   * stale-purchase sweep — it stamps `reconciledAt`/`reconciledByAdminId` (null admin id
+   * for the automatic sweep) so those purchases are distinguishable from the normal
+   * webhook/poll path, which never passes it and leaves both columns null.
    */
   async creditWalletForPurchase(
     intentId: string,
     paidAt: Date,
+    reconciliation?: { reconciledByAdminId: string | null },
   ): Promise<{ credited: boolean; intent: LiveCoinPurchaseIntentRecord }> {
     return this.db.$transaction(async (tx) => {
       const result = await tx.liveCoinPurchaseIntent.updateMany({
         where: { id: intentId, status: { not: "SUCCEEDED" } },
-        data: { status: "SUCCEEDED", paidAt },
+        data: {
+          status: "SUCCEEDED",
+          paidAt,
+          ...(reconciliation
+            ? { reconciledAt: paidAt, reconciledByAdminId: reconciliation.reconciledByAdminId }
+            : {}),
+        },
       });
       const intent = await tx.liveCoinPurchaseIntent.findUniqueOrThrow({
         where: { id: intentId },

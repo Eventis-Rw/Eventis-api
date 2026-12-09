@@ -31,6 +31,7 @@ import { ENV, type Env } from "../../../../config/env.js";
 import { verifyPaypackWebhookSignature } from "../../../../infrastructure/payment-gateways/paypack/index.js";
 import { WithdrawalsService } from "../../withdrawals/application/withdrawals.service.js";
 import { LiveCoinsAdminService, type UploadedIconFile } from "../application/live-coins-admin.service.js";
+import { LiveCoinsReconciliationService } from "../application/live-coins-reconciliation.service.js";
 import { LiveCoinsService } from "../application/live-coins.service.js";
 import {
   toAdminGiftResponse,
@@ -40,6 +41,9 @@ import {
   toGiftResponse,
   toMyRevenueResponse,
   toPackageResponse,
+  toPurchaseStatusResponse,
+  toPurchaseVerdictResponse,
+  toReconciliationListResponse,
   toRevenuePolicyResponse,
   toRoomRevenueResponse,
   toWalletResponse,
@@ -51,6 +55,7 @@ import {
   createPackageDto,
   idParamDto,
   listPurchasesDto,
+  listReconciliationDto,
   listWalletsDto,
   paypackWebhookDto,
   reorderDto,
@@ -61,6 +66,7 @@ import {
   type CheckoutDto,
   type CreatePackageDto,
   type ListPurchasesDto,
+  type ListReconciliationDto,
   type ListWalletsDto,
   type PaypackWebhookDto,
   type ReorderDto,
@@ -355,5 +361,44 @@ export class AdminLivePurchasesController {
   async purchases(@Query(zodPipe(listPurchasesDto)) query: ListPurchasesDto) {
     const { items, total } = await this.admin.listPurchases(query);
     return { items: items.map(toAdminPurchaseResponse), total, page: query.page, pageSize: query.pageSize };
+  }
+}
+
+@Controller({ path: "admin/live/coins/reconciliation", version: "1" })
+@UseGuards(AuthGuard, RolesGuard)
+@Roles("admin")
+export class AdminLiveReconciliationController {
+  constructor(
+    private readonly admin: LiveCoinsAdminService,
+    private readonly reconciliation: LiveCoinsReconciliationService,
+  ) {}
+
+  @Get()
+  @ConsoleAccess("live:reconciliation:manage")
+  async list(@Query(zodPipe(listReconciliationDto)) query: ListReconciliationDto) {
+    const page = await this.admin.listReconciliation(query);
+    return toReconciliationListResponse(page, query);
+  }
+
+  @Post(":id/recheck")
+  @ConsoleAccess("live:reconciliation:manage")
+  async recheck(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param(zodPipe(idParamDto)) params: z.infer<typeof idParamDto>,
+  ) {
+    const actor = requireUser(user);
+    const { intent, verdict } = await this.reconciliation.recheckPurchase(params.id, actor.userId);
+    return { purchase: toPurchaseStatusResponse(intent), verdict: toPurchaseVerdictResponse(verdict) };
+  }
+
+  @Post(":id/reconcile")
+  @ConsoleAccess("live:reconciliation:manage")
+  async reconcile(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param(zodPipe(idParamDto)) params: z.infer<typeof idParamDto>,
+  ) {
+    const actor = requireUser(user);
+    const { intent, credited, verdict } = await this.reconciliation.reconcilePurchase(params.id, actor.userId);
+    return { purchase: toPurchaseStatusResponse(intent), credited, verdict: toPurchaseVerdictResponse(verdict) };
   }
 }

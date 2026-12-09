@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
+import { Clock } from "../../../../common/clock.js";
 import { AppError } from "../../../../common/errors/app-error.js";
 import { StorageService } from "../../../../infrastructure/storage/storage.service.js";
 import type {
@@ -27,6 +28,7 @@ export class LiveCoinsAdminService {
   constructor(
     private readonly repo: LiveCoinsRepository,
     private readonly storage: StorageService,
+    private readonly clock: Clock,
   ) {}
 
   listPackages() {
@@ -183,6 +185,15 @@ export class LiveCoinsAdminService {
   }
 
   listPurchases(filters: PurchaseIntentPageFilters) {
-    return this.repo.listPurchaseIntents(filters);
+    return this.repo.listPurchaseIntents(filters, this.clock.now());
+  }
+
+  async listReconciliation(filters: PurchaseIntentPageFilters) {
+    const now = this.clock.now();
+    const [page, stats] = await Promise.all([
+      this.repo.listPurchaseIntents(filters, now),
+      this.repo.purchaseStats(now),
+    ]);
+    return { ...page, stats };
   }
 }

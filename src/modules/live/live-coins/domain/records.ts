@@ -62,6 +62,12 @@ export interface LiveCoinPurchaseIntentRecord {
   readonly failureReason: string | null;
   readonly expiresAt: Date;
   readonly paidAt: Date | null;
+  /** Set only when this purchase was completed via the admin reconciliation flow
+   * (manual "Reconcile Payment" action or the automatic stale-purchase sweep),
+   * never by the normal webhook/poll path. `reconciledByAdminId` is null both for
+   * the automatic sweep and for every purchase that completed normally. */
+  readonly reconciledAt: Date | null;
+  readonly reconciledByAdminId: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -69,6 +75,14 @@ export interface LiveCoinPurchaseIntentRecord {
 export interface AdminPurchaseIntentRecord extends LiveCoinPurchaseIntentRecord {
   readonly user: WalletUserSummary;
   readonly package: { readonly name: string } | null;
+}
+
+export interface PurchaseReconciliationStats {
+  readonly pending: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly requiresInvestigation: number;
+  readonly reconciled: number;
 }
 
 export interface GiftSendResult {

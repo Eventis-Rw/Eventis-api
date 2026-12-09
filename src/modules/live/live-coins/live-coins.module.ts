@@ -10,11 +10,13 @@ import {
   AdminLiveCoinsController,
   AdminLiveGiftsController,
   AdminLivePurchasesController,
+  AdminLiveReconciliationController,
   AdminLiveWalletsController,
   LiveCoinsController,
   LiveGiftsController,
 } from "./api/live-coins.controller.js";
 import { LiveCoinsAdminService } from "./application/live-coins-admin.service.js";
+import { LiveCoinsReconciliationService } from "./application/live-coins-reconciliation.service.js";
 import { LiveCoinsService } from "./application/live-coins.service.js";
 import { LiveCoinsRepository } from "./infrastructure/live-coins.repository.js";
 
@@ -27,8 +29,9 @@ import { LiveCoinsRepository } from "./infrastructure/live-coins.repository.js";
     AdminLiveGiftsController,
     AdminLiveWalletsController,
     AdminLivePurchasesController,
+    AdminLiveReconciliationController,
   ],
-  providers: [LiveCoinsService, LiveCoinsAdminService, LiveCoinsRepository],
+  providers: [LiveCoinsService, LiveCoinsAdminService, LiveCoinsReconciliationService, LiveCoinsRepository],
   exports: [LiveCoinsService],
 })
 export class LiveCoinsModule {}

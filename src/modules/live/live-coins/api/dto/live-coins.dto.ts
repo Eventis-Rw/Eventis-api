@@ -69,6 +69,17 @@ export const listPurchasesDto = z.object({
 });
 export type ListPurchasesDto = z.infer<typeof listPurchasesDto>;
 
+export const listReconciliationDto = z.object({
+  status: z.enum(["CREATED", "PENDING", "UNKNOWN", "SUCCEEDED", "FAILED", "EXPIRED", "CANCELLED"]).optional(),
+  q: z.string().trim().min(1).max(160).optional(),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+  requiresInvestigation: z.coerce.boolean().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+export type ListReconciliationDto = z.infer<typeof listReconciliationDto>;
+
 export const checkoutDto = z
   .object({
     package_id: z.uuid(),
