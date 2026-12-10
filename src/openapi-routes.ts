@@ -120,6 +120,7 @@ export function controllerPaths(curated: Paths): Paths {
     const version = metadata<string | symbol>(VERSION_METADATA, controller);
     for (const name of Object.getOwnPropertyNames(controller.prototype)) {
       const handler = (controller.prototype as Record<string, object>)[name];
+      if (!handler) continue;
       const method: RequestMethod | undefined = metadata<RequestMethod>(
         METHOD_METADATA,
         handler,
