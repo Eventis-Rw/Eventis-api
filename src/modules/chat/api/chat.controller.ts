@@ -22,6 +22,7 @@ import { zodPipe } from "../../../common/pipes/zod-validation.pipe.js";
 import { CurrentUserId, JwtAuthGuard } from "../../identity/index.js";
 import { ChatService } from "../application/chat.service.js";
 import { MESSAGE_REACTIONS, CONTACT_SYNC_MAX } from "../domain/chat.js";
+import { groupCallTokenSchema } from "../domain/group-call.js";
 
 interface ChatUploadedFile {
   fieldname: string;
@@ -607,6 +608,16 @@ export class ChatController {
     @Body(zodPipe(createCallSchema)) body: z.infer<typeof createCallSchema>,
   ) {
     return this.chat.createCall(userId, body.conversationId, body.type);
+  }
+
+  @Post("calls/group-token")
+  @HttpCode(200)
+  groupCallToken(
+    @CurrentUserId() userId: string,
+    @Body(zodPipe(groupCallTokenSchema))
+    body: z.infer<typeof groupCallTokenSchema>,
+  ) {
+    return this.chat.groupCallToken(userId, body);
   }
 
   @Get("calls/ice-servers")

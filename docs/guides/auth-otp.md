@@ -1,4 +1,6 @@
-# Phone and PIN authentication
+# Legacy phone and PIN authentication
+
+For web and mobile email signup and login, see the [current authentication flow](../api-reference.md#test-the-web-and-mobile-sign-in-flow-locally).
 
 Signup verifies the phone number once with a six-digit OTP. After signup,
 authentication uses the phone number and a five-digit PIN. The API does not
