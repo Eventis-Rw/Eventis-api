@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 
 import { ERROR_CODES } from "@eventis/contracts";
 import { Inject, Injectable } from "@nestjs/common";
+import { SignJWT } from "jose";
 import type { Server } from "socket.io";
 
 import { Clock } from "../../../common/clock.js";
@@ -47,6 +48,7 @@ import type {
   ParticipantStatus,
   ReportCategory,
 } from "../domain/chat.js";
+import { groupCallTokenSchema } from "../domain/group-call.js";
 import type { MessagingService } from "../domain/messaging-policy.js";
 import { DEFAULT_MESSAGING_SERVICE } from "../domain/messaging-policy.js";
 import { messagingPolicies } from "../domain/policies.js";
@@ -83,6 +85,48 @@ export class ChatService {
     private readonly push: ExpoPushService,
     @Inject(ENV) private readonly env: Env,
   ) {}
+
+  async groupCallToken(
+    userId: string,
+    input: { roomName: string; conversationId?: string | undefined },
+  ) {
+    const parsed = groupCallTokenSchema.safeParse(input);
+    if (!parsed.success) {
+      throw AppError.validation({
+        groupCall: parsed.error.issues.map((issue) => issue.message),
+      });
+    }
+    const { roomName, conversationId } = parsed.data;
+    if (conversationId) await this.requireConversation(userId, conversationId);
+    const user = await this.chat.findGroupCallUser(userId);
+    if (!user) throw AppError.unauthenticated();
+    if (
+      !this.env.LIVEKIT_URL ||
+      !this.env.LIVEKIT_API_KEY ||
+      !this.env.LIVEKIT_API_SECRET
+    ) {
+      throw AppError.forbidden("Group calling is not configured yet.");
+    }
+    const now = Math.floor(this.clock.now().getTime() / 1000);
+    const participantToken = await new SignJWT({
+      name: user.displayName || user.username || userId,
+      video: {
+        room: roomName,
+        roomJoin: true,
+        canPublish: true,
+        canSubscribe: true,
+        canPublishData: true,
+      },
+    })
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuer(this.env.LIVEKIT_API_KEY)
+      .setSubject(userId)
+      .setIssuedAt(now)
+      .setNotBefore(now)
+      .setExpirationTime(now + 2 * 60 * 60)
+      .sign(new TextEncoder().encode(this.env.LIVEKIT_API_SECRET));
+    return { serverUrl: this.env.LIVEKIT_URL, participantToken };
+  }
 
   async notifyAvatarChanged(userId: string): Promise<void> {
     const peers = await this.chat.findDirectEventisPeers(userId);

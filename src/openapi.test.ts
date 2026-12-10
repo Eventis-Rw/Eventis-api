@@ -39,6 +39,61 @@ const paths = openApiDocument.paths as unknown as Record<
 >;
 
 describe("openapi contract", () => {
+  it("documents the email flow used by the clients", () => {
+    const send = paths["/api/v1/auth/email/send-code"]?.post;
+    expect(send?.requestBody?.content?.["application/json"]).toMatchObject({
+      examples: {
+        register: {
+          value: { purpose: "register", username: expect.any(String) },
+        },
+        login: { value: { purpose: "login" } },
+      },
+    });
+    expect(send?.responses?.["201"]).toMatchObject({
+      content: {
+        "application/json": {
+          schema: { required: expect.arrayContaining(["challengeId"]) },
+        },
+      },
+    });
+    expect(
+      paths["/api/v1/auth/email/verify-code"]?.post?.requestBody?.content?.[
+        "application/json"
+      ],
+    ).toMatchObject({
+      schema: { required: ["email", "challengeId", "code"] },
+    });
+    expect(
+      paths["/api/v1/auth/social"]?.post?.responses?.["201"],
+    ).toBeDefined();
+    expect(
+      paths["/api/v1/auth/admin/login"]?.post?.responses?.["200"],
+    ).toBeDefined();
+    expect(
+      openApiDocument.components.schemas.SignupOtpVerifyRequest.required,
+    ).toEqual(["phone", "code"]);
+  });
+
+  it("derives routes, guards and validated inputs from registered controllers", () => {
+    expect(paths["/api/v1/live/rooms"]?.get?.security).toBeUndefined();
+    expect(paths["/api/v1/live/rooms"]?.post?.security).toEqual([
+      { bearerAuth: [] },
+    ]);
+    expect(
+      paths["/api/v1/live/rooms"]?.post?.requestBody?.content?.[
+        "application/json"
+      ],
+    ).toMatchObject({
+      schema: {
+        required: ["title", "mode"],
+        properties: { mode: { enum: ["video", "voice"] } },
+      },
+    });
+    expect(paths["/api/v1/findlove/onboarding"]?.get?.security).toEqual([
+      { bearerAuth: [] },
+    ]);
+  });
+
   it("documents the signup OTP alias alongside the primary signup route", () => {
     expect(paths["/api/v1/auth/signup"]).toBeDefined();
     expect(paths["/api/v1/auth/signup/send-otp"]?.post).toBeDefined();
@@ -83,9 +138,19 @@ describe("openapi contract", () => {
   });
 
   it("documents authenticated comment editing", () => {
-    expect(paths["/api/v1/comments/{id}"]?.patch?.security).toEqual([{ bearerAuth: [] }]);
-    expect(paths["/api/v1/comments/{id}"]?.patch?.requestBody?.content?.["application/json"]).toEqual({
-      schema: { type: "object", required: ["body"], properties: { body: { type: "string", minLength: 1, maxLength: 2000 } } },
+    expect(paths["/api/v1/comments/{id}"]?.patch?.security).toEqual([
+      { bearerAuth: [] },
+    ]);
+    expect(
+      paths["/api/v1/comments/{id}"]?.patch?.requestBody?.content?.[
+        "application/json"
+      ],
+    ).toEqual({
+      schema: {
+        type: "object",
+        required: ["body"],
+        properties: { body: { type: "string", minLength: 1, maxLength: 2000 } },
+      },
     });
   });
 
@@ -224,7 +289,9 @@ describe("openapi contract", () => {
   it("documents FindLove installment and mobile money payment contracts", () => {
     expect(paths["/api/v1/installments"]?.get).toBeDefined();
     expect(paths["/api/v1/installments"]?.get?.security).toBeUndefined();
-    expect(paths["/api/v1/findlove/account-types"]?.get?.security).toBeUndefined();
+    expect(
+      paths["/api/v1/findlove/account-types"]?.get?.security,
+    ).toBeUndefined();
     expect(paths["/api/v1/payments/webhook"]?.post?.security).toBeUndefined();
 
     const authenticatedRoutes: Array<[string, keyof Operation]> = [
@@ -260,5 +327,4 @@ describe("openapi contract", () => {
     expect(payment.properties?.payment_status?.type).toBe("string");
     expect(payment.properties?.amount_minor?.type).toBe("string");
   });
-
 });

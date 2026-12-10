@@ -1,6 +1,6 @@
 # Eventis API reference
 
-The interactive Swagger UI is served at `http://localhost:3000/docs`; its OpenAPI JSON is at `http://localhost:3000/openapi.json`. Regenerate the checked-in specification with `bun run openapi`.
+The interactive Swagger UI is served at `http://localhost:3000/docs`; its OpenAPI JSON is at `http://localhost:3000/openapi.json`. Generate a local copy of the specification with `bun run openapi`.
 
 ## Run locally
 
@@ -14,13 +14,16 @@ Swagger UI loads its presentation bundle from `unpkg.com`, so the UI needs an in
 
 `GET /api/v1/events/{id}/comments` lists comments using `page` and `limit` (maximum 100). Authenticated users can post with `POST /api/v1/events/{id}/comments` and edit their own comment with `PATCH /api/v1/comments/{id}`; both accept `{ "body": "..." }` (1–2000 characters after trimming). Authors and post owners can delete comments with `DELETE /api/v1/comments/{id}`; only the author can edit.
 
-## Authentication test flow
+## Test the web and mobile sign-in flow locally
 
-1. Call `POST /api/v1/auth/signup` with `phone`, `username`, and a five-digit `pin`. `accountType` defaults to `CUSTOMER`; organiser access requires an approved application.
-2. Read the six-digit code from the SMS provider configured in `.env`. `SMS_PROVIDER=fake` records messages only in memory and deliberately does not log the OTP, so it cannot complete an interactive HTTP signup flow. For a real phone test, configure Africa's Talking sandbox; for automated checks, the fake provider is inspectable by the test harness.
-3. Call `POST /api/v1/auth/signup/verify-otp` with `phone` and the six-digit `code`. The response contains `tokens.accessToken` and `tokens.refreshToken`.
-4. For login, send `phone` and the five-digit `pin` in the request body. No device headers or device credentials are used.
-5. In Swagger UI, click **Authorize** and paste the access token (without adding `Bearer `). Then try `GET /api/v1/auth/me`, `PATCH /api/v1/users/me`, and `POST /api/v1/auth/logout`.
+1. Open **Authentication → POST /api/v1/auth/email/send-code**. For a new account, choose the registration example and supply an email address you can receive mail at and a username. For a returning account, choose the login example and supply its verified email.
+2. Copy the returned `challengeId`. The local API needs a configured email sender to deliver the six-digit code. A challenge lasts five minutes. Requesting another code replaces it.
+3. In **POST /api/v1/auth/email/verify-code**, send the same email, the challenge ID, and the code as a string (keep any leading zero). Verification creates the customer on first registration and returns `user` and `tokens`.
+4. Click **Authorize**, paste `tokens.accessToken`, and try `GET /api/v1/auth/me`. Use the refresh token with `POST /api/v1/auth/refresh` or `POST /api/v1/auth/logout`.
+
+Google and Apple ID tokens use `POST /api/v1/auth/social`. Apple also requires the original nonce. Administrators use email and password at `POST /api/v1/auth/admin/login`.
+
+The **Phone authentication (legacy)** group documents the SMS signup and five-digit PIN endpoints still served for phone accounts. See the [phone authentication guide](guides/auth-otp.md) for that flow.
 
 ## Organiser applications
 
@@ -30,12 +33,20 @@ Swagger UI loads its presentation bundle from `unpkg.com`, so the UI needs an in
 
 Existing organiser accounts retain access. Existing pending receipts must be linked by completing the new application before they can be verified. No client-side payment result is accepted as verification.
 
-## Route inventory
+## Selected routes
+
+The local Swagger UI lists every registered HTTP controller operation.
 
 | Method | URL                                      | Authentication      |
 | ------ | ---------------------------------------- | ------------------- |
 | GET    | `/healthz`                               | No                  |
 | GET    | `/readyz`                                | No                  |
+| POST   | `/api/v1/auth/email/send-code`           | No                  |
+| POST   | `/api/v1/auth/email/verify-code`         | No                  |
+| POST   | `/api/v1/auth/social`                    | Provider ID token   |
+| POST   | `/api/v1/auth/admin/login`               | Admin credentials   |
+| POST   | `/api/v1/auth/request-pin-reset`         | No                  |
+| POST   | `/api/v1/auth/reset-pin`                 | No                  |
 | POST   | `/api/v1/auth/request-otp`               | No                  |
 | POST   | `/api/v1/auth/login`                     | No                  |
 | POST   | `/api/v1/auth/signup`                    | No                  |
@@ -296,4 +307,4 @@ for the full model.
    so an admin marks them sent. Refunds have no provider API and are completed
    manually with a `provider_refund_reference`.
 
-Errors share the `code`, `message` and `requestId` envelope; validation errors may also include `fields`, and throttling errors may include `retryAfterSeconds`. OTPs, access tokens, refresh tokens and device credentials shown as placeholders must be replaced with values from your running environment.
+Errors share the `code`, `message` and `requestId` envelope; validation errors may also include `fields`, and throttling errors may include `retryAfterSeconds`. OTPs, access tokens, and refresh tokens shown as placeholders must be replaced with values from your running environment.

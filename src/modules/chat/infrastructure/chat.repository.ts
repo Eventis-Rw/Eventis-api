@@ -76,6 +76,13 @@ type MessageRow = Prisma.MessageGetPayload<{ include: typeof messageInclude }>;
 export class ChatRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  async findGroupCallUser(userId: string) {
+    return this.prisma.user.findFirst({
+      where: { id: userId, status: "ACTIVE", deletedAt: null },
+      select: { displayName: true, username: true },
+    });
+  }
+
   async findDirectEventisPeers(userId: string): Promise<string[]> {
     const peers = await this.prisma.conversationParticipant.findMany({
       where: {

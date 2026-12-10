@@ -124,7 +124,7 @@ prisma/
 
 Planned modules (`users`, `organizations`, `catalog`, `venues`,
 `discovery`, `ticketing`, `orders`, `payments`, `ledger`, `checkin`,
-`notifications`, `moderation`, `analytics`). **`identity`** (phone OTP + JWT)
+`notifications`, `moderation`, `analytics`). **`identity`** (email codes, social sign-in, legacy phone/PIN and JWT sessions)
 is implemented — see [docs/guides/auth-otp.md](docs/guides/auth-otp.md).
 `discovery`, `ticketing`, `orders`, `payments`, `ledger`, `checkin`,
 `notifications`, `moderation`, `analytics`) are documented in
@@ -273,7 +273,7 @@ Once the terminal reports that the API is listening, open either URL:
 
 The UI lets you inspect endpoint payloads and responses, then use **Try it out** to
 send requests to the local API. For authenticated routes, first obtain an access
-token from the OTP flow, click **Authorize**, and enter the token. Swagger UI loads
+token from the email send-code and verify-code flow, click **Authorize**, and enter the token. Swagger UI loads
 its assets from a CDN and needs an internet connection; the OpenAPI JSON can be
 opened directly or imported into another API client. See the
 [API reference and testing flow](docs/api-reference.md) for route inventory and
@@ -318,7 +318,7 @@ are all configured, profile and event images are uploaded to Cloudinary and the
 returned `secure_url` is stored in the profile/event record. Keep these values
 only in the local environment or deployment secret manager.
 
-Consumer phone authentication uses a five-digit PIN after SMS signup. Administrators sign in separately with email and password through `POST /api/v1/auth/admin/login`.
+The web and mobile apps use email codes for registration and login. Phone accounts can still use a five-digit PIN after SMS signup. Administrators sign in separately with email and password through `POST /api/v1/auth/admin/login`.
 
 To bootstrap the initial administrator, put `ADMIN_SEED_EMAIL` and `ADMIN_SEED_PASSWORD` in the backend environment (password: at least 12 characters, up to 256 UTF-8 bytes), apply migrations to the intended database, and run:
 
