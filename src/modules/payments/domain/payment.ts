@@ -71,6 +71,8 @@ export interface AdminPaymentIntent extends Omit<
   "plan"
 > {
   readonly plan: InstallmentPlan | null;
+  /** Organiser plan name, populated only for ORGANISER_PLAN purpose payments. */
+  readonly organiserPlanName: string | null;
   readonly user: {
     readonly id: string;
     readonly phone: string;
@@ -137,6 +139,26 @@ export function isTerminalPaymentStatus(status: PaymentStatus): boolean {
 
 export function isPendingPaymentStatus(status: PaymentStatus): boolean {
   return PENDING_STATUSES.has(status);
+}
+
+/**
+ * Whether a webhook-reported "succeeded" event may still be applied to a payment
+ * currently at `from`. Once a payment is SUCCEEDED, a repeat success event is a
+ * no-op (already safe downstream via activateSubscription's existing-row check,
+ * but this skips the redundant write). A payment that previously settled as
+ * FAILED/CANCELLED/EXPIRED may still be recovered by a late success event — the
+ * money genuinely moved at the provider, so honoring it is correct — but callers
+ * must audit-log that recovery (see PaymentWebhookService) since it is an
+ * unusual transition an admin should be able to see.
+ */
+export function canApplyWebhookSuccess(from: PaymentStatus): boolean {
+  return from !== "SUCCEEDED";
+}
+
+/** True when `from` is a terminal status other than SUCCEEDED — i.e. a webhook
+ * success event applied from here is a recovery an admin should see, not routine. */
+export function isRecoveryFromTerminal(from: PaymentStatus): boolean {
+  return from !== "SUCCEEDED" && isTerminalPaymentStatus(from);
 }
 
 export function toPublicPaymentStatus(
@@ -210,6 +232,25 @@ export function fromApiAccountType(
   value: "private" | "public",
 ): FindLoveAccountType {
   return value === "private" ? "PRIVATE" : "PUBLIC";
+}
+
+/**
+ * Only FINDLOVE and ORGANISER_PLAN payments are ever surfaced to the admin "automatic
+ * payments" list by platform — PROMOTION and EVENT_INSTALLMENT payments have their own
+ * admin views and are never filtered by this `platform` param.
+ */
+export function toApiPaymentPlatform(
+  purpose: PaymentPurposeCode,
+): "findlove" | "organiser" | null {
+  if (purpose === "FINDLOVE") return "findlove";
+  if (purpose === "ORGANISER_PLAN") return "organiser";
+  return null;
+}
+
+export function fromApiPaymentPlatformToPurposes(
+  platform: "findlove" | "organiser",
+): PaymentPurposeCode[] {
+  return platform === "findlove" ? ["FINDLOVE"] : ["ORGANISER_PLAN"];
 }
 
 export function toApiPaymentMethod(

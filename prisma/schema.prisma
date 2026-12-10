@@ -962,9 +962,9 @@ model PaymentIntent {
   eventInstallmentPayment EventInstallmentPayment?
 
   @@unique([userId, idempotencyKey], map: "payment_intents_user_idempotency_unique")
+  @@unique([provider, providerTransactionId], map: "payment_intents_provider_transaction_unique")
   @@index([userId, createdAt], map: "payment_intents_user_created_idx")
   @@index([status, createdAt], map: "payment_intents_status_created_idx")
-  @@index([providerTransactionId], map: "payment_intents_provider_transaction_idx")
   @@index([purpose, referenceId], map: "payment_intents_purpose_reference_idx")
   @@map("payment_intents")
 }
@@ -1109,6 +1109,36 @@ model ProviderWebhookEvent {
   @@index([liveCoinPurchaseIntentId, receivedAt], map: "provider_webhook_events_live_coin_purchase_idx")
   @@index([liveWithdrawalRequestId, receivedAt], map: "provider_webhook_events_live_withdrawal_idx")
   @@map("provider_webhook_events")
+}
+
+// Admin-switchable payment mode per service — Manual (screenshot, admin-reviewed) or
+// Automatic (Paypack subscriptions application). Defaults to MANUAL for both. One row
+// per platform, keyed directly by the enum value (no synthetic "global" id, since there
+// are exactly two meaningful rows, not one). Switching mode never touches existing
+// ManualPaymentSubmission or PaymentIntent rows — it only changes what a *new* checkout
+// is offered. See LiveWithdrawalSettings above for the audit-logged singleton-row
+// convention this follows.
+enum PaymentPlatform {
+  FINDLOVE
+  ORGANISER
+
+  @@map("payment_platform")
+}
+
+enum PaymentModeSetting {
+  MANUAL
+  AUTOMATIC
+
+  @@map("payment_mode_setting")
+}
+
+model PaymentModeConfig {
+  platform    PaymentPlatform    @id
+  mode        PaymentModeSetting @default(MANUAL)
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedById String?            @map("updated_by_id") @db.Uuid
+
+  @@map("payment_mode_configs")
 }
 
 model UserBlock {

@@ -1,11 +1,12 @@
+import { ERROR_CODES } from "@eventis/contracts";
 import { Injectable } from "@nestjs/common";
 
-import { ERROR_CODES } from "@eventis/contracts";
 
-import { AppError } from "../../../common/errors/app-error.js";
 import { Clock } from "../../../common/clock.js";
+import { AppError } from "../../../common/errors/app-error.js";
 import { TokenService } from "../../identity/index.js";
 import { SettingsRepository } from "../infrastructure/settings.repository.js";
+
 import { maskEmail, maskPhone } from "./settings.service.js";
 
 const INVALID_LINK = () =>

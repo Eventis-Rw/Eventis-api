@@ -8,7 +8,6 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
-import type { AnalyticsEventType } from "@prisma/client";
 import { z } from "zod";
 
 import {
@@ -58,7 +57,7 @@ export class AnalyticsController {
   ) {
     return this.analytics.record(params.id, {
       userId: user?.userId ?? null,
-      type: body.type as AnalyticsEventType,
+      type: body.type,
       source: body.source,
     });
   }
@@ -69,12 +68,9 @@ export class AnalyticsController {
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Query(zodPipe(overviewSchema)) query: z.infer<typeof overviewSchema>,
   ) {
-    const to = query.to ?? new Date();
-    const from =
-      query.from ?? new Date(to.getTime() - 30 * 24 * 60 * 60 * 1000);
     return this.analytics.overview(requireUser(user).userId, {
-      from,
-      to,
+      from: query.from,
+      to: query.to,
       eventId: query.eventId,
     });
   }

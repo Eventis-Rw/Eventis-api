@@ -70,7 +70,7 @@ describe("event post interactions", () => {
         findFirst: () => Promise.resolve({ id: "comment-1", body: "Updated" }),
       },
     } as unknown as PrismaService;
-    const repository = new EngagementRepository(prisma);
+    const repository = new EngagementRepository(prisma, new FixedClock(new Date("2026-11-24T00:00:00Z")));
     expect(await repository.updateEventComment("comment-1", "user-1", "Updated")).toMatchObject({ id: "comment-1", body: "Updated" });
     expect(calls).toEqual([{ where: { id: "comment-1", userId: "user-1", deletedAt: null }, data: { body: "Updated" } }]);
   });
@@ -81,7 +81,7 @@ describe("event post interactions", () => {
         updateMany: () => Promise.resolve({ count: 0 }),
         findUnique: () => Promise.resolve(record),
       } } as unknown as PrismaService;
-      expect(await new EngagementRepository(prisma).updateEventComment("comment-1", "user-2", "edit")).toBe(result);
+      expect(await new EngagementRepository(prisma, new FixedClock(new Date("2026-11-24T00:00:00Z"))).updateEventComment("comment-1", "user-2", "edit")).toBe(result);
     }
   });
 });

@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type { Prisma, ModerationStatus } from "@prisma/client";
 
+import { Clock } from "../../../common/clock.js";
 import { PrismaService } from "../../../infrastructure/database/prisma.service.js";
 
 export interface SavedEventRow {
@@ -65,7 +66,10 @@ export interface EventReportRow {
 
 @Injectable()
 export class EngagementRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly clock: Clock,
+  ) {}
 
   async eventInteractionSummary(eventId: string, userId?: string) {
     const [likeCount, commentCount, likedCount] = await Promise.all([
@@ -161,7 +165,7 @@ export class EngagementRepository {
     const comment = await this.prisma.eventComment.findUnique({ where: { id }, include: { event: { select: { posterId: true } } } });
     if (!comment || comment.deletedAt) return "missing" as const;
     if (comment.userId !== userId && comment.event.posterId !== userId) return "forbidden" as const;
-    await this.prisma.eventComment.update({ where: { id }, data: { deletedAt: new Date() } });
+    await this.prisma.eventComment.update({ where: { id }, data: { deletedAt: this.clock.now() } });
     return "deleted" as const;
   }
 
@@ -241,7 +245,7 @@ export class EngagementRepository {
       }),
       this.prisma.savedEvent.count({ where }),
     ]);
-    return { items: rows as SavedEventRow[], total };
+    return { items: rows, total };
   }
 
   async saveOrganiser(userId: string, organisationId: string): Promise<void> {
@@ -277,13 +281,11 @@ export class EngagementRepository {
       }),
       this.prisma.savedOrganiser.count({ where }),
     ]);
-    return { items: rows as SavedOrganiserRow[], total };
+    return { items: rows, total };
   }
 
   async findReviewById(id: string): Promise<ReviewRow | null> {
-    return (await this.prisma.review.findUnique({ where: { id } })) as
-      | ReviewRow
-      | null;
+    return (await this.prisma.review.findUnique({ where: { id } }));
   }
 
   async findActiveReview(
@@ -292,7 +294,7 @@ export class EngagementRepository {
   ): Promise<ReviewRow | null> {
     return (await this.prisma.review.findFirst({
       where: { eventId, userId, deletedAt: null },
-    })) as ReviewRow | null;
+    }));
   }
 
   async createReview(input: {
@@ -304,7 +306,7 @@ export class EngagementRepository {
     return this.prisma.$transaction(async (tx) => {
       const row = await tx.review.create({ data: input });
       await recalculateRating(tx, input.eventId);
-      return row as ReviewRow;
+      return row;
     });
   }
 
@@ -315,10 +317,10 @@ export class EngagementRepository {
     return this.prisma.$transaction(async (tx) => {
       const row = await tx.review.update({
         where: { id },
-        data: { ...input, updatedAt: new Date() },
+        data: { ...input, updatedAt: this.clock.now() },
       });
       await recalculateRating(tx, row.eventId);
-      return row as ReviewRow;
+      return row;
     });
   }
 
@@ -326,7 +328,7 @@ export class EngagementRepository {
     await this.prisma.$transaction(async (tx) => {
       const row = await tx.review.update({
         where: { id },
-        data: { deletedAt: new Date() },
+        data: { deletedAt: this.clock.now() },
       });
       await recalculateRating(tx, row.eventId);
     });
@@ -357,7 +359,7 @@ export class EngagementRepository {
       }),
       this.prisma.review.count({ where }),
     ]);
-    return { items: rows as ReviewRow[], total };
+    return { items: rows, total };
   }
 
   async createEventReport(input: {
@@ -368,7 +370,7 @@ export class EngagementRepository {
   }): Promise<EventReportRow> {
     return (await this.prisma.eventReport.create({
       data: input,
-    })) as EventReportRow;
+    }));
   }
 
   async listEventReports(params: {
@@ -388,7 +390,7 @@ export class EngagementRepository {
       }),
       this.prisma.eventReport.count({ where }),
     ]);
-    return { items: rows as EventReportRow[], total };
+    return { items: rows, total };
   }
 
   async updateEventReportStatus(input: {
@@ -408,7 +410,7 @@ export class EngagementRepository {
         reviewedBy: input.reviewedBy,
         reviewedAt: input.reviewedAt,
       },
-    })) as EventReportRow;
+    }));
   }
 }
 

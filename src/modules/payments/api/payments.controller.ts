@@ -11,9 +11,10 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import type { FastifyRequest } from "fastify";
+import { z } from "zod";
 
 import { CurrentUser } from "../../../common/decorators/current-user.decorator.js";
-import { Roles } from "../../../common/decorators/roles.decorator.js";
+import { ConsoleAccess, Roles } from "../../../common/decorators/roles.decorator.js";
 import { AppError } from "../../../common/errors/app-error.js";
 import {
   AuthGuard,
@@ -22,6 +23,7 @@ import {
 } from "../../../common/guards/auth.guard.js";
 import { RolesGuard } from "../../../common/guards/roles.guard.js";
 import { zodPipe } from "../../../common/pipes/zod-validation.pipe.js";
+import { PaymentModeService } from "../../payment-mode/index.js";
 import { PaymentWebhookService } from "../application/payment-webhook.service.js";
 import { PaymentsService } from "../application/payments.service.js";
 
@@ -34,13 +36,27 @@ import {
   type PaymentWebhookDto,
 } from "./dto/payments.dto.js";
 
+const paymentModeQueryDto = z.object({
+  platform: z.enum(["findlove", "organiser"]),
+});
+
 @Controller({ path: "payments", version: "1" })
 @UseGuards(AuthGuard, RolesGuard)
 export class PaymentsController {
   constructor(
     private readonly payments: PaymentsService,
     private readonly webhooks: PaymentWebhookService,
+    private readonly paymentModes: PaymentModeService,
   ) {}
+
+  /** Lets a client decide which checkout UI to show (manual vs automatic) before
+   * starting checkout for a given service — never both at once. */
+  @Get("mode")
+  async mode(@Query(zodPipe(paymentModeQueryDto)) query: z.infer<typeof paymentModeQueryDto>) {
+    const platform = query.platform === "findlove" ? "FINDLOVE" : "ORGANISER";
+    const mode = await this.paymentModes.getMode(platform);
+    return { platform: query.platform, mode: mode === "AUTOMATIC" ? "automatic" : "manual" };
+  }
 
   @Post()
   async initiate(
@@ -59,6 +75,14 @@ export class PaymentsController {
       },
       idempotencyKey,
     );
+  }
+
+  /** Must be registered before ":id/status" — otherwise Nest would match "pending"
+   * against the ":id" param of that route instead of this one. */
+  @Get("pending")
+  async pending(@CurrentUser() user: AuthenticatedUser | undefined) {
+    if (!user) throw AppError.unauthenticated();
+    return { payment: await this.payments.myPendingPayment(user.userId) };
   }
 
   @Get(":id/status")
@@ -115,7 +139,24 @@ export class AdminPaymentsController {
       status: query.status,
       accountType: query.account_type,
       paymentMethod: query.payment_method,
+      platform: query.platform,
     });
+  }
+
+  @Get(":id/webhook-events")
+  @ConsoleAccess("payments:subscriptions:manage")
+  async webhookEvents(@Param("id") id: string) {
+    return this.payments.webhookEvents(id);
+  }
+
+  @Post(":id/recheck")
+  @ConsoleAccess("payments:subscriptions:manage")
+  async recheck(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param("id") id: string,
+  ) {
+    if (!user) throw AppError.unauthenticated();
+    return this.payments.recheck(id, user.userId);
   }
 }
 

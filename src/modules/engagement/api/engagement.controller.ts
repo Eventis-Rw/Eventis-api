@@ -10,7 +10,6 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
-import type { ModerationStatus } from "@prisma/client";
 import { z } from "zod";
 
 import {
@@ -220,7 +219,7 @@ export class EngagementController {
     return this.engagement.listEventReports({
       page: query.page,
       limit: query.limit,
-      status: query.status as ModerationStatus | undefined,
+      status: query.status,
     });
   }
 

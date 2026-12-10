@@ -40,9 +40,15 @@ export class AnalyticsService {
 
   async overview(
     userId: string,
-    input: { from: Date; to: Date; eventId?: string | undefined },
+    input: {
+      from?: Date | undefined;
+      to?: Date | undefined;
+      eventId?: string | undefined;
+    },
   ) {
-    if (input.from.getTime() > input.to.getTime()) {
+    const to = input.to ?? this.clock.now();
+    const from = input.from ?? new Date(to.getTime() - 30 * 24 * 60 * 60 * 1000);
+    if (from.getTime() > to.getTime()) {
       throw AppError.validation({ from: ["from must be before to"] });
     }
     const ownedIds = await this.analytics.findOwnedEventIds(userId);
@@ -54,12 +60,12 @@ export class AnalyticsService {
     const eventIds = input.eventId ? [input.eventId] : ownedIds;
     const summary = await this.analytics.summarize({
       eventIds,
-      from: input.from,
-      to: input.to,
+      from,
+      to,
     });
     return {
-      from: input.from.toISOString(),
-      to: input.to.toISOString(),
+      from: from.toISOString(),
+      to: to.toISOString(),
       totals: summary.totals,
       event_views: summary.eventViews,
       saved_events: summary.savedEvents,

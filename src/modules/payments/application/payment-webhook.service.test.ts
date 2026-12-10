@@ -85,7 +85,9 @@ function setup(
       payment: unknown;
       now: unknown;
     }>,
+    failedDispatches: [] as unknown[],
     processed: [] as Array<{ id: string; input: unknown }>,
+    audits: [] as unknown[],
   };
   const updated = { ...payment, status: "PROVIDER_REQUESTED" as const };
   const repository = {
@@ -112,10 +114,18 @@ function setup(
       calls.processed.push({ id, input: update });
       return Promise.resolve();
     },
+    auditLog: (entry: unknown) => {
+      calls.audits.push(entry);
+      return Promise.resolve();
+    },
   } as unknown as PaymentRepository;
   const completions = {
     dispatchSucceeded: (dispatchedPayment: unknown, at: unknown) => {
       calls.activations.push({ payment: dispatchedPayment, now: at });
+      return Promise.resolve();
+    },
+    dispatchFailed: (dispatchedPayment: unknown) => {
+      calls.failedDispatches.push(dispatchedPayment);
       return Promise.resolve();
     },
   } as unknown as PaymentCompletionRegistry;
@@ -199,6 +209,26 @@ describe("PaymentWebhookService", () => {
     );
   });
 
+  it("dispatches a failure notification when the provider reports the payment failed", async () => {
+    const { service, calls } = setup();
+
+    const result = await service.process(
+      input({ status: "failed", eventType: "payment.failed", message: "Insufficient funds" }),
+    );
+    expect(result).toEqual({ received: true, duplicate: false });
+    expect(calls.updates).toEqual([
+      expect.objectContaining({ input: expect.objectContaining({ status: "FAILED", failureReason: "Insufficient funds" }) }),
+    ]);
+    expect(calls.failedDispatches).toHaveLength(1);
+  });
+
+  it("does not dispatch a failure notification for a merely pending/unknown webhook status", async () => {
+    const { service, calls } = setup();
+
+    await service.process(input({ status: "pending", eventType: "payment.pending" }));
+    expect(calls.failedDispatches).toEqual([]);
+  });
+
   it("does not downgrade a terminal payment on a late pending event", async () => {
     const { service, calls } = setup({
       current: { ...payment, status: "FAILED" },
@@ -209,5 +239,32 @@ describe("PaymentWebhookService", () => {
     );
     expect(result).toEqual({ received: true, duplicate: false });
     expect(calls.updates).toEqual([]);
+  });
+
+  it("recovers a late success for a payment that already settled FAILED/EXPIRED/CANCELLED, and audit-logs it", async () => {
+    for (const from of ["FAILED", "EXPIRED", "CANCELLED"] as const) {
+      const { service, calls } = setup({ current: { ...payment, status: from } });
+
+      const result = await service.process(input());
+      expect(result).toEqual({ received: true, duplicate: false });
+      expect(calls.activations).toHaveLength(1);
+      expect(calls.audits).toEqual([
+        expect.objectContaining({
+          action: "payment.webhook.recovered_from_terminal",
+          subjectId: payment.id,
+          changes: expect.objectContaining({ from }),
+        }),
+      ]);
+    }
+  });
+
+  it("is a true no-op for a repeat success event once the payment is already SUCCEEDED", async () => {
+    const { service, calls } = setup({ current: { ...payment, status: "SUCCEEDED" } });
+
+    const result = await service.process(input());
+    expect(result).toEqual({ received: true, duplicate: false });
+    expect(calls.updates).toEqual([]);
+    expect(calls.activations).toEqual([]);
+    expect(calls.audits).toEqual([]);
   });
 });

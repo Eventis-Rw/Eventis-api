@@ -9,6 +9,22 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
+export function buildOrganiserApplicationSubmittedEmail() {
+  const subject = "Organiser application submitted";
+  const bodyHtml = `<p style="margin:0;">We received your organiser application. We'll email you again once it's been reviewed.</p>`;
+  const cardInnerHtml = `
+            <tr><td style="padding:36px 28px 0;">
+              ${renderBadge("ORGANISER APPLICATION")}
+              <h1 style="margin:24px 0 16px;font-size:26px;line-height:34px;font-weight:bold;letter-spacing:-0.5px;color:${BRAND.ink};">Your application was submitted</h1>
+            </td></tr>
+            <tr><td style="padding:0 28px 32px;font-size:15px;line-height:24px;color:${BRAND.muted};">
+              ${bodyHtml}
+            </td></tr>`;
+  const htmlContent = renderEmailLayout({ subject, preheader: subject, cardInnerHtml });
+  const textContent = `${BRAND.appName}\n\nWe received your organiser application. We'll email you again once it's been reviewed.\n\n${BRAND.tagline}\nThe ${BRAND.appName} team`;
+  return { subject, htmlContent, textContent };
+}
+
 export function buildOrganiserApplicationInReviewEmail() {
   const subject = "Organiser application in review";
   const bodyHtml = `<p style="margin:0;">Your payment was verified and your organiser application is awaiting administrator review. We'll email you again as soon as a decision has been made.</p>`;

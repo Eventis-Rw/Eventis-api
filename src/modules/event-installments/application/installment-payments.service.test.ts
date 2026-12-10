@@ -390,7 +390,7 @@ describe("InstallmentPaymentsService.checkStatus", () => {
     const { service, repo, collections } = harness();
     collections.checkStatus = mock(async () =>
       intent({ status: "FAILED" }),
-    ) as unknown as PaymentCollectionsService["checkStatus"];
+    );
 
     const result = await service.checkStatus("cust-1", "pay-1");
 
@@ -406,7 +406,7 @@ describe("InstallmentPaymentsService.checkStatus", () => {
     const { service, repo, collections } = harness();
     collections.checkStatus = mock(async () =>
       intent({ status: "SUCCEEDED", paidAt: NOW }),
-    ) as unknown as PaymentCollectionsService["checkStatus"];
+    );
 
     await service.checkStatus("cust-1", "pay-1");
 

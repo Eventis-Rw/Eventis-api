@@ -1,7 +1,5 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 
-import { ENV, type Env } from "../../../config/env.js";
-
 import { toPaypackPhone } from "./paypack-phone.js";
 import type {
   PaypackAuthorizeResponse,
@@ -24,6 +22,20 @@ import type {
 const TOKEN_CACHE_MS = 10 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 15_000;
 
+export const PAYPACK_CLIENT_CONFIG = Symbol("PAYPACK_CLIENT_CONFIG");
+
+/**
+ * One Paypack application's credentials. Injected rather than read from the global `ENV`
+ * directly, so this class can be instantiated more than once for independent Paypack
+ * applications (e.g. Live coins vs subscriptions) without any code duplication.
+ */
+export interface PaypackClientConfig {
+  readonly clientId: string | undefined;
+  readonly clientSecret: string | undefined;
+  readonly baseUrl: string;
+  readonly webhookMode: "development" | "production";
+}
+
 export class PaypackApiError extends Error {
   constructor(
     message: string,
@@ -40,7 +52,7 @@ export class PaypackClientService {
   private readonly logger = new Logger(PaypackClientService.name);
   private cachedToken: { access: string; cachedAtMs: number } | null = null;
 
-  constructor(@Inject(ENV) private readonly env: Env) {}
+  constructor(@Inject(PAYPACK_CLIENT_CONFIG) private readonly config: PaypackClientConfig) {}
 
   async cashin(input: {
     amountMinor: bigint;
@@ -93,8 +105,8 @@ export class PaypackClientService {
       return this.cachedToken.access;
     }
 
-    const clientId = this.env.PAYPACK_CLIENT_ID;
-    const clientSecret = this.env.PAYPACK_CLIENT_SECRET;
+    const clientId = this.config.clientId;
+    const clientSecret = this.config.clientSecret;
     if (!clientId || !clientSecret) {
       throw new Error("PAYPACK_CLIENT_ID and PAYPACK_CLIENT_SECRET are required");
     }
@@ -123,7 +135,7 @@ export class PaypackClientService {
   }
 
   private baseUrl(): string {
-    return this.env.PAYPACK_BASE_URL.replace(/\/+$/, "");
+    return this.config.baseUrl.replace(/\/+$/, "");
   }
 
   private async request<T>(
@@ -141,7 +153,7 @@ export class PaypackClientService {
           authorization: `Bearer ${token}`,
           "content-type": "application/json",
           accept: "application/json",
-          "x-webhook-mode": this.env.PAYPACK_WEBHOOK_MODE,
+          "x-webhook-mode": this.config.webhookMode,
           ...(init.idempotencyKey ? { "idempotency-key": init.idempotencyKey } : {}),
         },
         ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),

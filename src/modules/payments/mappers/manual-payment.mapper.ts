@@ -1,4 +1,3 @@
-import { toApiPaymentMethod } from "../domain/payment.js";
 import type {
   ManualPaymentMethod,
   ManualPaymentMethodPlatform,
@@ -7,6 +6,7 @@ import type {
   ManualPaymentSubmission,
   ManualPaymentSubmissionWithUser,
 } from "../domain/manual-payment.js";
+import { toApiPaymentMethod } from "../domain/payment.js";
 
 export type ApiManualPaymentStatus = "pending" | "under_review" | "approved" | "rejected";
 export type ApiManualPaymentMethodPlatform = "findlove" | "organiser" | "both";
