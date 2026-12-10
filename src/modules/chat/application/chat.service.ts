@@ -41,6 +41,9 @@ import type {
   ConversationRecord,
   ConversationStatus,
   ConversationType,
+  ListEntryRecord,
+  ListEntryStatus,
+  ListRecord,
   MessageRecord,
   StoryReplySnapshot,
   MessageType,
@@ -967,8 +970,9 @@ export class ChatService {
     });
     const hasMore = rows.length > input.limit;
     const messages = hasMore ? rows.slice(1) : rows;
+    const profiles = await this.hydrateListProfiles(messages);
     return {
-      items: messages.map(toMessageResponse),
+      items: messages.map((message) => toMessageResponse(message, profiles)),
       nextBeforeId: hasMore ? (messages[0]?.id ?? null) : null,
       limit: input.limit,
     };
@@ -1162,6 +1166,178 @@ export class ChatService {
       { ...toMessageResponse(updated), service: conversation.service },
     );
     return toMessageResponse(updated);
+  }
+
+  async createList(
+    userId: string,
+    conversationId: string,
+    input: {
+      title: string;
+      currency: string;
+      targetAmount: number | null;
+      includeSelf: boolean;
+      selfAmount: number | null;
+      selfStatus: ListEntryStatus;
+    },
+  ) {
+    this.rateLimiter.consume(
+      `message:${userId}`,
+      this.clock.now(),
+      MESSAGE_RATE.max,
+      MESSAGE_RATE.windowMs,
+    );
+    const conversation = await this.requireConversation(userId, conversationId);
+    await this.assertCanSend(userId, conversation);
+    const recipients = conversation.participants
+      .filter((p) => p.userId !== userId)
+      .map((p) => p.id);
+    const selfEntry = input.includeSelf
+      ? {
+          userId,
+          displayName: await this.resolveDisplayName(userId),
+          amount: input.selfAmount,
+          status: input.selfStatus,
+        }
+      : undefined;
+    const message = await this.chat.createListMessage({
+      conversationId,
+      senderId: userId,
+      title: input.title.trim(),
+      currency: input.currency,
+      targetAmount: input.targetAmount,
+      recipientParticipantIds: recipients,
+      now: this.clock.now(),
+      ...(selfEntry ? { selfEntry } : {}),
+    });
+    const profiles = await this.hydrateListProfiles([message]);
+    this.publishMessage(conversation, message, profiles);
+    return toMessageResponse(message, profiles);
+  }
+
+  async upsertOwnListEntry(
+    userId: string,
+    listId: string,
+    input: { amount: number | null; status: ListEntryStatus; note: string | null },
+  ) {
+    const { conversation } = await this.requireListAccess(userId, listId);
+    const displayName = await this.resolveDisplayName(userId);
+    const updated = await this.chat.upsertOwnListEntry({
+      listId,
+      userId,
+      displayName,
+      amount: input.amount,
+      status: input.status,
+      note: input.note,
+      now: this.clock.now(),
+    });
+    if (!updated) throw AppError.notFound("List");
+    return this.publishListUpdate(conversation, updated);
+  }
+
+  async updateListEntry(
+    userId: string,
+    listId: string,
+    entryId: string,
+    input: {
+      amount?: number | null | undefined;
+      status?: ListEntryStatus | undefined;
+      note?: string | null | undefined;
+    },
+  ) {
+    const { conversation, list } = await this.requireListAccess(
+      userId,
+      listId,
+    );
+    const entry = list.entries.find((item) => item.id === entryId);
+    if (!entry) throw AppError.notFound("Entry");
+    this.assertListEntryAccess(conversation, list, entry, userId);
+    const updated = await this.chat.updateListEntry({
+      entryId,
+      ...(input.amount !== undefined ? { amount: input.amount } : {}),
+      ...(input.status !== undefined ? { status: input.status } : {}),
+      ...(input.note !== undefined ? { note: input.note } : {}),
+      now: this.clock.now(),
+    });
+    if (!updated) throw AppError.notFound("Entry");
+    return this.publishListUpdate(conversation, updated);
+  }
+
+  async deleteListEntry(userId: string, listId: string, entryId: string) {
+    const { conversation, list } = await this.requireListAccess(
+      userId,
+      listId,
+    );
+    const entry = list.entries.find((item) => item.id === entryId);
+    if (!entry) throw AppError.notFound("Entry");
+    this.assertListEntryAccess(conversation, list, entry, userId);
+    const updated = await this.chat.deleteListEntry(entryId, this.clock.now());
+    if (!updated) throw AppError.notFound("List");
+    return this.publishListUpdate(conversation, updated);
+  }
+
+  private async requireListAccess(
+    userId: string,
+    listId: string,
+  ): Promise<{ conversation: ConversationRecord; list: ListRecord }> {
+    const message = await this.chat.findListOwningMessage(listId);
+    if (!message?.list) throw AppError.notFound("List");
+    const conversation = await this.requireConversation(
+      userId,
+      message.conversationId,
+    );
+    return { conversation, list: message.list };
+  }
+
+  private assertListEntryAccess(
+    conversation: ConversationRecord,
+    list: ListRecord,
+    entry: ListEntryRecord,
+    userId: string,
+  ): void {
+    const participant = conversation.participants.find(
+      (p) => p.userId === userId && p.status === "ACTIVE",
+    );
+    const isOwner = entry.userId === userId;
+    const isCreator = list.createdById === userId;
+    const isGroupAdmin =
+      participant?.role === "OWNER" || participant?.role === "ADMIN";
+    if (!isOwner && !isCreator && !isGroupAdmin) throw AppError.forbidden();
+  }
+
+  private async publishListUpdate(
+    conversation: ConversationRecord,
+    message: MessageRecord,
+  ) {
+    const profiles = await this.hydrateListProfiles([message]);
+    this.realtime.emitToUsers(
+      conversation.participants.map((p) => p.userId),
+      "chat:message:updated",
+      { ...toMessageResponse(message, profiles), service: conversation.service },
+    );
+    return toMessageResponse(message, profiles);
+  }
+
+  private async resolveDisplayName(userId: string): Promise<string> {
+    const [profile] = await this.users.byIds([userId]);
+    return (
+      profile?.displayName ||
+      [profile?.firstName, profile?.lastName].filter(Boolean).join(" ") ||
+      "Member"
+    );
+  }
+
+  private async hydrateListProfiles(
+    messages: MessageRecord[],
+  ): Promise<Map<string, ChatPublicProfile>> {
+    const userIds = new Set<string>();
+    for (const message of messages) {
+      for (const entry of message.list?.entries ?? []) {
+        if (entry.userId) userIds.add(entry.userId);
+      }
+    }
+    if (userIds.size === 0) return new Map();
+    const profiles = await this.users.byIds([...userIds]);
+    return new Map(profiles.map((p) => [p.id, toChatPublicProfile(p)]));
   }
 
   async reactToMessage(
@@ -2147,11 +2323,15 @@ export class ChatService {
   private publishMessage(
     conversation: ConversationRecord,
     message: Parameters<typeof toMessageResponse>[0],
+    profiles?: Map<string, ChatPublicProfile>,
   ) {
     this.realtime.emitToUsers(
       conversation.participants.map((p) => p.userId),
       "chat:message:new",
-      { ...toMessageResponse(message), service: conversation.service },
+      {
+        ...toMessageResponse(message, profiles),
+        service: conversation.service,
+      },
     );
   }
 
