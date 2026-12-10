@@ -62,8 +62,12 @@ const envSchema = z
     PAYMENT_WEBHOOK_SECRET: optionalString,
 
     /**
-     * Paypack (https://docs.paypack.rw) — cash-in for Live coin purchases. Required
-     * together whenever LIVE_COINS_PURCHASE_ENABLED=true; see docs/guides/paypack-integration.md.
+     * Paypack app 1/2 (https://docs.paypack.rw) — Live coins (cash-in purchases AND
+     * cash-out withdrawals share this one application). Required together whenever
+     * LIVE_COINS_PURCHASE_ENABLED=true or LIVE_WITHDRAWALS_ENABLED=true; see
+     * docs/guides/paypack-integration.md. Do not reuse these for subscriptions below —
+     * that is a separate, isolated Paypack application on purpose: disabling/rotating one
+     * integration can never affect the other.
      */
     PAYPACK_CLIENT_ID: optionalString,
     PAYPACK_CLIENT_SECRET: optionalString,
@@ -72,6 +76,25 @@ const envSchema = z
     /** Sent as X-Webhook-Mode on every Paypack call. Paypack's docs do not state that
      * "development" avoids moving real money — treat every call as live regardless. */
     PAYPACK_WEBHOOK_MODE: z.enum(["development", "production"]).default("development"),
+
+    /**
+     * Paypack app 2/2 — automatic Organiser/FindLove subscription payments. A SEPARATE
+     * application/credential set from Live coins above (own client id/secret, own webhook
+     * secret, own webhook URL: POST /v1/payments/webhook/paypack). Required together
+     * whenever SUBSCRIPTION_PAYPACK_ENABLED=true; see docs/guides/paypack-subscriptions.md.
+     * Whether automatic payment is actually offered to a given service (Organiser/FindLove)
+     * is a separate, admin-editable PaymentModeConfig row — this only gates whether the
+     * integration can be switched on at all.
+     */
+    SUBSCRIPTION_PAYPACK_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+    PAYPACK_SUBSCRIPTIONS_CLIENT_ID: optionalString,
+    PAYPACK_SUBSCRIPTIONS_CLIENT_SECRET: optionalString,
+    PAYPACK_SUBSCRIPTIONS_BASE_URL: z.url().default("https://payments.paypack.rw/api"),
+    PAYPACK_SUBSCRIPTIONS_WEBHOOK_SECRET: optionalString,
+    PAYPACK_SUBSCRIPTIONS_WEBHOOK_MODE: z.enum(["development", "production"]).default("development"),
 
     /** `fake` for local/tests; `africas_talking` for real SMS via AT. */
     SMS_PROVIDER: z.enum(["fake", "africas_talking"]).default("fake"),
@@ -172,6 +195,13 @@ const envSchema = z
 
     /** How often the automatic reconciliation sweep runs. */
     LIVE_COINS_RECONCILIATION_INTERVAL_MINUTES: z.coerce.number().int().min(1).default(15),
+
+    /** Same as LIVE_COINS_RECONCILIATION_STALE_AFTER_MINUTES, but for the subscriptions
+     * Paypack app's PaymentIntent sweep (FindLove + Organiser automatic payments). */
+    PAYMENTS_RECONCILIATION_STALE_AFTER_MINUTES: z.coerce.number().int().min(1).default(5),
+
+    /** How often the subscriptions-payments automatic reconciliation sweep runs. */
+    PAYMENTS_RECONCILIATION_INTERVAL_MINUTES: z.coerce.number().int().min(1).default(15),
   })
   .refine(
     (e) => !(e.FINDLOVE_AGE_AUTO_APPROVE && e.NODE_ENV === "production"),
@@ -227,6 +257,28 @@ const envSchema = z
     {
       message: 'PAYPACK_WEBHOOK_MODE must be "production" in production',
       path: ["PAYPACK_WEBHOOK_MODE"],
+    },
+  )
+  .refine(
+    (e) =>
+      !e.SUBSCRIPTION_PAYPACK_ENABLED ||
+      Boolean(
+        e.PAYPACK_SUBSCRIPTIONS_CLIENT_ID &&
+          e.PAYPACK_SUBSCRIPTIONS_CLIENT_SECRET &&
+          e.PAYPACK_SUBSCRIPTIONS_WEBHOOK_SECRET,
+      ),
+    {
+      message:
+        "PAYPACK_SUBSCRIPTIONS_CLIENT_ID, PAYPACK_SUBSCRIPTIONS_CLIENT_SECRET and PAYPACK_SUBSCRIPTIONS_WEBHOOK_SECRET are required when SUBSCRIPTION_PAYPACK_ENABLED=true",
+      path: ["PAYPACK_SUBSCRIPTIONS_CLIENT_ID"],
+    },
+  )
+  .refine(
+    (e) =>
+      e.NODE_ENV !== "production" || e.PAYPACK_SUBSCRIPTIONS_WEBHOOK_MODE === "production",
+    {
+      message: 'PAYPACK_SUBSCRIPTIONS_WEBHOOK_MODE must be "production" in production',
+      path: ["PAYPACK_SUBSCRIPTIONS_WEBHOOK_MODE"],
     },
   )
   .refine(

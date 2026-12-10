@@ -97,3 +97,24 @@ export function buildPaymentRejectedEmail(input: {
   const textContent = `${BRAND.appName}\n\n${greeting(input.displayName)}\n\nWe couldn't verify your payment for ${input.planName}.\n\nReference: ${input.reference}\nReason: ${input.rejectionReason}\n\nYou can submit a new payment at any time from the app.\n\n${BRAND.tagline}\nThe ${BRAND.appName} team`;
   return { subject, htmlContent, textContent };
 }
+
+/** For an automatic (Paypack-gateway) payment the provider itself reports as failed/cancelled — distinct from a manual screenshot submission an admin rejects. */
+export function buildAutomaticPaymentFailedEmail(input: {
+  displayName?: string | null;
+  planLabel: string;
+  reference: string;
+  reason: string | null;
+}) {
+  const subject = `Your payment failed (${input.reference})`;
+  const bodyHtml = `<p style="margin:0 0 14px;">${greeting(input.displayName)}</p>
+              <p style="margin:0 0 14px;">Your payment for <strong style="color:${BRAND.ink};">${escapeHtml(input.planLabel)}</strong> was not successful.</p>
+              <p style="margin:0 0 14px;">Reference: <strong style="color:${BRAND.ink};">${escapeHtml(input.reference)}</strong>${input.reason ? `<br>Reason: ${escapeHtml(input.reason)}` : ""}</p>
+              <p style="margin:0;">You can try again at any time from the app.</p>`;
+  const htmlContent = renderEmailLayout({
+    subject,
+    preheader: `Your payment (${input.reference}) failed.`,
+    cardInnerHtml: card({ badge: "PAYMENT FAILED", title: "Your payment didn't go through", bodyHtml }),
+  });
+  const textContent = `${BRAND.appName}\n\n${greeting(input.displayName)}\n\nYour payment for ${input.planLabel} was not successful.\n\nReference: ${input.reference}${input.reason ? `\nReason: ${input.reason}` : ""}\n\nYou can try again at any time from the app.\n\n${BRAND.tagline}\nThe ${BRAND.appName} team`;
+  return { subject, htmlContent, textContent };
+}

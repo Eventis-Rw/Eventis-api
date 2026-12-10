@@ -160,7 +160,7 @@ suite("admin catalog HTTP/database integration", () => {
       id: purchase.subscription.id,
       now: start,
     });
-    expect(activated!.expiresAt!.getTime() - start.getTime()).toBe(
+    expect(activated!.subscription.expiresAt!.getTime() - start.getTime()).toBe(
       30 * 86400000,
     );
     const payment = await db.paymentIntent.findUniqueOrThrow({

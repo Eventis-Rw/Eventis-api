@@ -1,11 +1,11 @@
 import { Injectable } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 
-import { PrismaService } from "../../../infrastructure/database/prisma.service.js";
 import { Clock } from "../../../common/clock.js";
-import { ChatService } from "../../chat/index.js";
+import { PrismaService } from "../../../infrastructure/database/prisma.service.js";
 import type { ConversationStatus, ConversationType } from "../../chat/domain/chat.js";
 import type { MessagingService } from "../../chat/domain/messaging-policy.js";
+import { ChatService } from "../../chat/index.js";
 
 /**
  * Admin Chat Management: wraps the chat module's domain logic with the

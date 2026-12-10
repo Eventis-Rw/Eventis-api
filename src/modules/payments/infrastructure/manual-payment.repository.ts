@@ -1,12 +1,12 @@
-import { Injectable } from "@nestjs/common";
 import { ERROR_CODES } from "@eventis/contracts";
-import { AppError } from "../../../common/errors/app-error.js";
+import { Injectable } from "@nestjs/common";
 import type {
   ManualPaymentMethod as PrismaManualPaymentMethod,
   ManualPaymentSubmission as PrismaManualPaymentSubmission,
   Prisma,
 } from "@prisma/client";
 
+import { AppError } from "../../../common/errors/app-error.js";
 import { PrismaService } from "../../../infrastructure/database/prisma.service.js";
 import {
   OPEN_MANUAL_PAYMENT_STATUSES,

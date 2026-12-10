@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import type {
   BusinessVerificationStatus,
   OrganisationRole,
@@ -11,10 +11,15 @@ import type {
 
 import { Clock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
+import { EmailService } from "../../../infrastructure/email/email.service.js";
+import { PaypackSubscriptionsPaymentProvider } from "../../../infrastructure/payment-gateways/paypack-subscriptions/index.js";
 import {
   normalizeRwandaPhone,
   PhoneNormalizationError,
-} from "../../identity/index.js";
+} from "../../identity/domain/phone.js";
+import { PaymentModeService } from "../../payment-mode/index.js";
+import { PAYMENT_REUSE_WINDOW_MINUTES } from "../../payments/domain/payment.js";
+import { buildAutomaticPaymentFailedEmail, buildPaymentApprovedEmail } from "../../payments/emails/payment-emails.js";
 import { OrganisationRepository } from "../infrastructure/organisation.repository.js";
 import { SensitiveDataCipher } from "../infrastructure/sensitive-data.cipher.js";
 import {
@@ -39,10 +44,15 @@ export interface OrganisationInput {
 
 @Injectable()
 export class OrganisationsService {
+  private readonly logger = new Logger(OrganisationsService.name);
+
   constructor(
     private readonly organisations: OrganisationRepository,
     private readonly cipher: SensitiveDataCipher,
     private readonly clock: Clock,
+    private readonly paymentModes: PaymentModeService,
+    private readonly paypackProvider: PaypackSubscriptionsPaymentProvider,
+    private readonly emails: EmailService,
   ) {}
 
   /** Called when permanently deleting an account. */
@@ -435,6 +445,28 @@ export class OrganisationsService {
         planId: ["Free plans are activated by an administrator"],
       });
     }
+    const mode = await this.paymentModes.getMode("ORGANISER");
+    const phoneNumber = normalizePhone(input.phoneNumber);
+    const now0 = this.clock.now();
+
+    // A double-tap or a retried client request should resume an already in-flight
+    // checkout for this exact plan rather than start a second one and (in automatic
+    // mode) prompt the user's phone for a second Mobile Money payment.
+    const reusable = await this.organisations.findReusablePendingSubscription({
+      userId,
+      planId: plan.id,
+      paymentMethod: input.paymentMethod,
+      since: new Date(now0.getTime() - PAYMENT_REUSE_WINDOW_MINUTES * 60 * 1000),
+      now: now0,
+    });
+    if (reusable) {
+      const refreshed = await this.organisations.findSubscription(reusable.subscription.id);
+      return {
+        ...toSubscriptionResponse(refreshed ?? { ...reusable.subscription, plan, payment: null }),
+        paymentId: reusable.paymentId,
+      };
+    }
+
     // Buying a plan while already subscribed is allowed: it's a switch, and
     // activating this one later will supersede the current ACTIVE plan (see
     // OrganisationRepository.activateSubscription/activateFromManualPayment).
@@ -442,18 +474,61 @@ export class OrganisationsService {
       userId,
       planId: plan.id,
       paymentMethod: input.paymentMethod,
-      phoneNumber: normalizePhone(input.phoneNumber),
+      phoneNumber,
       amountMinor: plan.priceMinor,
       currency: plan.currency,
-      provider: "manual",
-      expiresAt: new Date(this.clock.now().getTime() + 60 * 60 * 1000),
+      provider: mode === "AUTOMATIC" ? "paypack_subscriptions" : "manual",
+      expiresAt: new Date(
+        this.clock.now().getTime() +
+          (mode === "AUTOMATIC" ? 10 : 60) * 60 * 1000,
+      ),
     });
+
+    if (mode !== "AUTOMATIC") {
+      return {
+        ...toSubscriptionResponse({
+          ...result.subscription,
+          plan,
+          payment: null,
+        }),
+        paymentId: result.paymentId,
+      };
+    }
+
+    // Automatic path: immediately ask Paypack to request the Mobile Money payment. Never
+    // trust this call's result alone for activation — only a verified webhook or status
+    // poll (checkSubscriptionPaymentStatus) ever flips the subscription to ACTIVE,
+    // except for the (unlikely, but interface-permitted) case where the provider itself
+    // reports immediate success.
+    const now = this.clock.now();
+    try {
+      const providerResult = await this.paypackProvider.requestPayment({
+        reference: result.paymentReference,
+        amountMinor: plan.priceMinor,
+        currency: plan.currency,
+        paymentMethod: input.paymentMethod,
+        phoneNumber,
+      });
+      await this.organisations.updatePaymentIntentStatus(result.paymentId, {
+        providerTransactionId: providerResult.providerTransactionId,
+        failureReason:
+          providerResult.status === "FAILED" ? (providerResult.message ?? null) : null,
+      });
+      if (providerResult.status === "SUCCEEDED") {
+        await this.activateSubscriptionForPayment(result.subscription.id, now);
+      }
+    } catch (error) {
+      await this.organisations.updatePaymentIntentStatus(result.paymentId, {
+        status: "UNKNOWN",
+        failureReason:
+          "The payment provider did not return a confirmed status. Check status before retrying.",
+      });
+      this.logger.error({ err: error, subscriptionId: result.subscription.id }, "Paypack cashin request failed");
+    }
+
+    const refreshed = await this.organisations.findSubscription(result.subscription.id);
     return {
-      ...toSubscriptionResponse({
-        ...result.subscription,
-        plan,
-        payment: null,
-      }),
+      ...toSubscriptionResponse(refreshed ?? { ...result.subscription, plan, payment: null }),
       paymentId: result.paymentId,
     };
   }
@@ -523,13 +598,222 @@ export class OrganisationsService {
   }
 
   async activateSubscription(adminUserId: string, id: string) {
-    const row = await this.organisations.activateSubscription({
+    const result = await this.organisations.activateSubscription({
       id,
       actorId: adminUserId,
       now: this.clock.now(),
     });
-    if (!row) throw AppError.notFound("That organiser subscription");
-    return toSubscriptionResponse(row);
+    if (!result) throw AppError.notFound("That organiser subscription");
+    return toSubscriptionResponse(result.subscription);
+  }
+
+  /**
+   * For OrganiserApplicationsService.review(): approving an application's content and
+   * paying for a plan can happen in either order. If this applicant already has a
+   * confirmed, active subscription by the time their application is approved, this
+   * grants organiser access immediately instead of leaving it to wait on a payment that
+   * already happened. A no-op if there is no active subscription yet — access then
+   * activates automatically the moment one later succeeds.
+   */
+  async grantAccessIfSubscriptionActive(userId: string, tx: Prisma.TransactionClient): Promise<boolean> {
+    return this.organisations.grantOrganiserAccessIfEligible(tx, userId);
+  }
+
+  /**
+   * Completion hook for an automatic (Paypack) organiser-plan payment — called by the
+   * PaymentCompletionRegistry's ORGANISER_PLAN handler once a webhook or status poll
+   * confirms the payment succeeded. Reuses the same idempotent activation the admin
+   * direct-activate endpoint uses; a duplicate webhook delivery or a status-poll race
+   * simply finds the subscription already ACTIVE and sends no second email.
+   */
+  async activateSubscriptionForPayment(
+    subscriptionId: string,
+    now: Date,
+  ): Promise<void> {
+    const result = await this.organisations.activateSubscription({
+      id: subscriptionId,
+      now,
+    });
+    if (!result) {
+      this.logger.warn(
+        `ORGANISER_PLAN payment completion: subscription ${subscriptionId} not found`,
+      );
+      return;
+    }
+    if (result.applied) {
+      await this.notifySubscriptionActivated(result.subscription.userId, result.subscription);
+    }
+  }
+
+  /** Dispatched by PaymentCompletionRegistry.dispatchFailed for an ORGANISER_PLAN
+   * payment confirmed FAILED/CANCELLED/EXPIRED. `subscriptionId` is the payment's
+   * own `referenceId` — never activated, so there's no `applied`/idempotency gate
+   * to check here, unlike the success path. */
+  async notifySubscriptionFailed(subscriptionId: string, failureReason: string | null): Promise<void> {
+    const subscription = await this.organisations.findSubscription(subscriptionId);
+    if (!subscription) {
+      this.logger.warn(`ORGANISER_PLAN payment failure: subscription ${subscriptionId} not found`);
+      return;
+    }
+    const dedupeKey = `organiser-subscription-payment-failed:${subscriptionId}`;
+    try {
+      await this.organisations.createNotification({
+        userId: subscription.userId,
+        category: "ORGANIZERS",
+        type: "organiser_payment_failed",
+        title: "Payment failed",
+        body: failureReason
+          ? `Your payment for the ${subscription.plan.name} organiser plan did not go through: ${failureReason}`
+          : `Your payment for the ${subscription.plan.name} organiser plan did not go through.`,
+        dedupeKey,
+      });
+    } catch (err) {
+      this.logger.error({ err, userId: subscription.userId }, "Failed to create organiser payment failed notification");
+    }
+    try {
+      const user = await this.organisations.findUserContact(subscription.userId);
+      if (!user?.email) return;
+      const email = buildAutomaticPaymentFailedEmail({
+        displayName: user.displayName,
+        planLabel: `${subscription.plan.name} organiser plan`,
+        reference: subscriptionId,
+        reason: failureReason,
+      });
+      await this.emails.sendBestEffort(
+        { to: user.email, subject: email.subject, html: email.htmlContent, text: email.textContent },
+        dedupeKey,
+      );
+    } catch (err) {
+      this.logger.error({ err, userId: subscription.userId }, "Failed to send organiser payment failed email");
+    }
+  }
+
+  private async notifySubscriptionActivated(
+    userId: string,
+    subscription: { planId: string; id: string },
+  ): Promise<void> {
+    try {
+      const [user, plan] = await Promise.all([
+        this.organisations.findUserContact(userId),
+        this.organisations.findPlan(subscription.planId),
+      ]);
+      if (!plan) return;
+      const amountLabel = `${plan.currency} ${plan.priceMinor.toLocaleString("en-US")}`;
+      // By the time this runs, activateSubscription() has already (in the same
+      // transaction) granted full organiser access if — and only if — the applicant's
+      // OrganiserApplication was already APPROVED; accountType reflects that outcome
+      // now. Don't tell someone they have full access when it's actually still
+      // pending a manual application review.
+      const hasAccess = user?.accountType === "POSTER";
+      const body = hasAccess
+        ? `Your payment of ${amountLabel} was confirmed and your ${plan.name} organiser plan is now active.`
+        : `Your payment of ${amountLabel} was confirmed and your ${plan.name} organiser plan is now active. Your organiser profile activates as soon as your application is approved.`;
+      try {
+        // In-app notification — must not depend on having an email on file, unlike the
+        // email below. createNotification's dedupeKey keeps a duplicate webhook
+        // delivery or a retried activation from ever double-posting it.
+        await this.organisations.createNotification({
+          userId,
+          category: "ORGANIZERS",
+          type: "organiser_payment_succeeded",
+          title: "Payment successful",
+          body,
+          dedupeKey: `organiser-subscription-activated:${subscription.id}`,
+        });
+      } catch (err) {
+        this.logger.error({ err, userId }, "Failed to create organiser payment success notification");
+      }
+      if (!user?.email) return;
+      const email = buildPaymentApprovedEmail({
+        displayName: user.displayName,
+        planName: plan.name,
+        amountLabel,
+        reference: subscription.id,
+        verifiedAtIso: this.clock.now().toISOString(),
+        isOrganiser: true,
+      });
+      // Durable, retried delivery with a deterministic jobId — see
+      // PaymentActivationService.notifySuccess for why this beats sendWithRetry here.
+      await this.emails.sendBestEffort(
+        { to: user.email, subject: email.subject, html: email.htmlContent, text: email.textContent },
+        `organiser-subscription-activated:${subscription.id}`,
+      );
+    } catch (err) {
+      this.logger.error({ err, userId }, "Failed to send organiser subscription activation email");
+    }
+  }
+
+  /**
+   * Client-side polling for an automatic (Paypack) organiser subscription payment —
+   * mirrors PaymentsService.status(), but scoped to OrganiserSubscription since the
+   * generic FindLove `GET /v1/payments/:id/status` endpoint cannot safely serve an
+   * Organiser PaymentIntent (OrganisationsModule intentionally has no dependency on
+   * PaymentsModule — see createSubscription below for why).
+   */
+  async checkSubscriptionPaymentStatus(userId: string, subscriptionId: string) {
+    const row = await this.organisations.findSubscription(subscriptionId);
+    if (!row || row.userId !== userId) {
+      throw AppError.notFound("That organiser subscription");
+    }
+    const payment = row.payment;
+    if (
+      !payment ||
+      payment.provider !== "paypack_subscriptions" ||
+      payment.status === "SUCCEEDED" ||
+      payment.status === "FAILED" ||
+      payment.status === "CANCELLED" ||
+      payment.status === "EXPIRED"
+    ) {
+      return toSubscriptionResponse(row);
+    }
+
+    const now = this.clock.now();
+    let result;
+    try {
+      result = await this.paypackProvider.getStatus({
+        reference: payment.reference,
+        providerTransactionId: payment.providerTransactionId,
+      });
+    } catch {
+      return toSubscriptionResponse(row);
+    }
+
+    if (result.status === "SUCCEEDED") {
+      await this.organisations.updatePaymentIntentStatus(payment.id, {
+        providerTransactionId: result.providerTransactionId ?? payment.providerTransactionId,
+      });
+      await this.activateSubscriptionForPayment(subscriptionId, now);
+      const refreshed = await this.organisations.findSubscription(subscriptionId);
+      return toSubscriptionResponse(refreshed ?? row);
+    }
+
+    // The live provider call above is a real network round trip — plenty of time for the
+    // webhook to land and commit SUCCEEDED while this request was in flight. Writing a
+    // "failed"/"expired" verdict below without re-checking would clobber that genuine
+    // success with a stale one. Re-read right before writing and bail out if the payment
+    // has already settled in the meantime.
+    const currentPayment = await this.organisations.findSubscription(subscriptionId);
+    if (
+      !currentPayment?.payment ||
+      currentPayment.payment.status === "SUCCEEDED" ||
+      currentPayment.payment.status === "FAILED" ||
+      currentPayment.payment.status === "CANCELLED" ||
+      currentPayment.payment.status === "EXPIRED"
+    ) {
+      return toSubscriptionResponse(currentPayment ?? row);
+    }
+
+    if (result.status === "FAILED" || result.status === "CANCELLED") {
+      await this.organisations.updatePaymentIntentStatus(payment.id, {
+        status: result.status,
+        providerTransactionId: result.providerTransactionId ?? payment.providerTransactionId,
+        failureReason: result.message ?? "The payment provider rejected the payment.",
+      });
+    } else if (now.getTime() >= payment.expiresAt?.getTime()) {
+      await this.organisations.updatePaymentIntentStatus(payment.id, { status: "EXPIRED" });
+    }
+    const refreshed = await this.organisations.findSubscription(subscriptionId);
+    return toSubscriptionResponse(refreshed ?? row);
   }
 
   /** For a caller (e.g. the manual-payments review flow) that needs an active plan's real terms, never the client's. */

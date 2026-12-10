@@ -379,6 +379,17 @@ export class OrganisationsController {
     });
   }
 
+  @Get("me/organiser-subscriptions/:id/payment-status")
+  checkSubscriptionPaymentStatus(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param(zodPipe(idParamSchema)) params: z.infer<typeof idParamSchema>,
+  ) {
+    return this.organisations.checkSubscriptionPaymentStatus(
+      requireUser(user).userId,
+      params.id,
+    );
+  }
+
   @Post("me/organiser-subscriptions/:id/cancel")
   cancelSubscription(
     @CurrentUser() user: AuthenticatedUser | undefined,

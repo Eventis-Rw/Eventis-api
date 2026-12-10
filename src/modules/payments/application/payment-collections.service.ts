@@ -238,6 +238,16 @@ export class PaymentCollectionsService {
       return (await this.payments.findPaymentById(payment.id)) ?? updated;
     }
 
+    // The live provider call above is a real network round trip — plenty of time for the
+    // webhook to land and commit SUCCEEDED while this request was in flight. Writing a
+    // "still pending"/"expired" verdict below without re-checking would clobber that
+    // genuine success with a stale one. Re-read right before writing and bail out if the
+    // payment has already settled in the meantime.
+    const current = await this.payments.findPaymentById(payment.id);
+    if (!current || isTerminalPaymentStatus(current.status)) {
+      return current ?? payment;
+    }
+
     const providerStatus = providerStatusToPaymentStatus(result.status);
     const status =
       now.getTime() >= payment.expiresAt.getTime() &&

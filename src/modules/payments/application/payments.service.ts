@@ -1,15 +1,18 @@
 import { ERROR_CODES } from "@eventis/contracts";
-import { Inject, Injectable } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 
 import { Clock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
+import { PaypackSubscriptionsPaymentProvider } from "../../../infrastructure/payment-gateways/paypack-subscriptions/index.js";
 import {
   normalizeRwandaPhone,
   PhoneNormalizationError,
-} from "../../identity/index.js";
+} from "../../identity/domain/phone.js";
+import { PaymentModeService } from "../../payment-mode/index.js";
 import {
   fromApiAccountType,
   fromApiPaymentMethod,
+  fromApiPaymentPlatformToPurposes,
   isTerminalPaymentStatus,
   paymentInstruction,
   PAYMENT_EXPIRY_MINUTES,
@@ -25,10 +28,6 @@ import {
 } from "../domain/payment.js";
 import { PaymentRepository } from "../infrastructure/payment.repository.js";
 import {
-  PAYMENT_GATEWAY,
-  type PaymentProvider,
-} from "../infrastructure/providers/payment-provider.js";
-import {
   toAdminPaymentResponse,
   toInitiatePaymentResponse,
   toPaymentResponse,
@@ -38,6 +37,7 @@ import {
 } from "../mappers/payment.mapper.js";
 
 import { PaymentCompletionRegistry } from "./payment-completion.registry.js";
+import { PaymentReconciliationService } from "./payment-reconciliation.service.js";
 
 export interface InitiatePaymentInput {
   accountType: "private" | "public";
@@ -52,6 +52,7 @@ export interface ListPaymentsInput {
   status?: PublicPaymentStatus | undefined;
   accountType?: "private" | "public" | undefined;
   paymentMethod?: "mtn_momo" | "airtel_money" | undefined;
+  platform?: "findlove" | "organiser" | undefined;
 }
 
 @Injectable()
@@ -60,7 +61,9 @@ export class PaymentsService {
     private readonly payments: PaymentRepository,
     private readonly completions: PaymentCompletionRegistry,
     private readonly clock: Clock,
-    @Inject(PAYMENT_GATEWAY) private readonly provider: PaymentProvider,
+    private readonly paymentModes: PaymentModeService,
+    private readonly provider: PaypackSubscriptionsPaymentProvider,
+    private readonly reconciliation: PaymentReconciliationService,
   ) {}
 
   async initiate(
@@ -68,6 +71,14 @@ export class PaymentsService {
     input: InitiatePaymentInput,
     idempotencyKey: string | undefined,
   ): Promise<InitiatePaymentResponse> {
+    if ((await this.paymentModes.getMode("FINDLOVE")) === "MANUAL") {
+      throw AppError.validation({
+        payment_method: [
+          "Automatic payments are not enabled yet for FindLove. Use the manual payment flow.",
+        ],
+      });
+    }
+
     const now = this.clock.now();
     const key = normalizeIdempotencyKey(idempotencyKey);
     const phoneNumber = normalizePhone(input.phoneNumber);
@@ -270,6 +281,16 @@ export class PaymentsService {
       return toPaymentResponse(updated);
     }
 
+    // The live provider call above is a real network round trip — plenty of time for the
+    // webhook to land and commit SUCCEEDED while this request was in flight. Writing a
+    // "still pending"/"expired" verdict below without re-checking would clobber that
+    // genuine success with a stale one. Re-read right before writing and bail out if the
+    // payment has already settled in the meantime.
+    const current = await this.payments.findPaymentById(payment.id);
+    if (!current || isTerminalPaymentStatus(current.status)) {
+      return toPaymentResponse(current ?? payment);
+    }
+
     const providerStatus = providerStatusToPaymentStatus(result.status);
     const status =
       now.getTime() >= payment.expiresAt.getTime() &&
@@ -288,6 +309,20 @@ export class PaymentsService {
     return toPaymentResponse(updated);
   }
 
+  /** Lets the FindLove checkout screen check, before starting a new payment, whether
+   * the user already has one still in flight — so a relaunch or a second visit to the
+   * checkout shows that payment's real status instead of silently letting them start
+   * another one (initiate() already reuses it server-side, but the client should never
+   * have to guess that happened). Null means it's safe to start fresh. */
+  async myPendingPayment(userId: string): Promise<PaymentResponse | null> {
+    const payment = await this.payments.findPendingPaymentForUser({
+      userId,
+      purpose: "FINDLOVE",
+      now: this.clock.now(),
+    });
+    return payment ? toPaymentResponse(payment) : null;
+  }
+
   async listAdmin(input: ListPaymentsInput): Promise<{
     items: AdminPaymentResponse[];
     page: number;
@@ -304,12 +339,50 @@ export class PaymentsService {
       paymentMethod: input.paymentMethod
         ? fromApiPaymentMethod(input.paymentMethod)
         : undefined,
+      purposes: input.platform
+        ? fromApiPaymentPlatformToPurposes(input.platform)
+        : undefined,
     });
     return {
       items: result.items.map(toAdminPaymentResponse),
       page: input.page,
       limit: input.limit,
       total: result.total,
+    };
+  }
+
+  /** Admin visibility into a payment's webhook delivery history — dedup status,
+   * signature validity, and any processing error per event. */
+  async webhookEvents(paymentId: string) {
+    const payment = await this.payments.findPaymentById(paymentId);
+    if (!payment) throw AppError.notFound("Payment");
+    const events = await this.payments.findWebhookEventsForPayment(paymentId);
+    return {
+      items: events.map((event) => ({
+        id: event.id,
+        provider: event.provider,
+        provider_event_id: event.providerEventId,
+        event_type: event.eventType,
+        signature_valid: event.signatureValid,
+        processed_at: event.processedAt?.toISOString() ?? null,
+        processing_error: event.processingError,
+        received_at: event.receivedAt.toISOString(),
+      })),
+    };
+  }
+
+  /** Admin "recheck now" — the same verify-against-Paypack-and-recover step the
+   * background reconciliation sweep runs, on demand for one payment. Works for
+   * both FindLove and Organiser payments, unlike toPaymentResponse (FindLove-only). */
+  async recheck(paymentId: string, actorId: string) {
+    const { payment, verdict } = await this.reconciliation.recheckPayment(paymentId, actorId);
+    return {
+      payment_id: payment.id,
+      payment_status: toPublicPaymentStatus(payment.status),
+      provider_transaction_id: payment.providerTransactionId,
+      failure_reason: payment.failureReason,
+      paid_at: payment.paidAt?.toISOString() ?? null,
+      verdict,
     };
   }
 }

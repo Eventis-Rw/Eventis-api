@@ -4,6 +4,9 @@ import { AuthGuard } from "../../common/guards/auth.guard.js";
 import { RolesGuard } from "../../common/guards/roles.guard.js";
 import { ConfigModule } from "../../config/config.module.js";
 import { PrismaModule } from "../../infrastructure/database/prisma.module.js";
+import { EmailModule } from "../../infrastructure/email/email.module.js";
+import { PaypackSubscriptionsModule } from "../../infrastructure/payment-gateways/paypack-subscriptions/index.js";
+import { PaymentModeModule } from "../payment-mode/index.js";
 import { PlatformModule } from "../platform/index.js";
 
 import { AdminCatalogController } from "./api/admin-catalog.controller.js";
@@ -15,7 +18,14 @@ import { OrganisationRepository } from "./infrastructure/organisation.repository
 import { SensitiveDataCipher } from "./infrastructure/sensitive-data.cipher.js";
 
 @Module({
-  imports: [ConfigModule, PrismaModule, PlatformModule],
+  imports: [
+    ConfigModule,
+    PrismaModule,
+    PlatformModule,
+    PaymentModeModule,
+    PaypackSubscriptionsModule,
+    EmailModule,
+  ],
   controllers: [OrganisationsController, AdminCatalogController],
   providers: [
     AuthGuard,

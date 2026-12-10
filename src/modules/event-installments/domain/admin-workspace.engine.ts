@@ -646,7 +646,7 @@ export function applyCommand(
 // Validate persisted demo records before deriving balances or accepting changes.
 export function parseInstallmentStore(raw: string | null): InstallmentStore {
   if (!raw) return initialInstallmentStore();
-  const s: InstallmentStore = JSON.parse(raw);
+  const s = JSON.parse(raw) as InstallmentStore;
   check(
     s?.version === 1 &&
       [

@@ -437,7 +437,7 @@ suite("repairs to the demonstrated application flows", () => {
   });
   it("prevents concurrent reuse of a provider transaction", async () => {
     const accounts = await Promise.all([identity(), identity()]);
-    const method = (await json<{ items: { id: string }[] }>("/manual-payments/methods?platform=organiser", accounts[0]!.token)).items[0]!;
+    const method = (await json<{ items: { id: string }[] }>("/manual-payments/methods?platform=organiser", accounts[0].token)).items[0]!;
     const payments = await Promise.all(accounts.map(async (account) => {
       await json("/organiser-applications", account.token, "POST", {
         name: "Concurrent test", description: "Synthetic organiser for concurrency testing.",

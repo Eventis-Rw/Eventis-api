@@ -1,10 +1,11 @@
-import { Inject, Injectable } from "@nestjs/common";
 import {
   createCipheriv,
   createDecipheriv,
   randomBytes,
   scryptSync,
 } from "node:crypto";
+
+import { Inject, Injectable } from "@nestjs/common";
 
 import { ENV, type Env } from "../../../config/env.js";
 

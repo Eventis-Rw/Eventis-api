@@ -37,7 +37,7 @@ describe("saved event reminders", () => {
           return Promise.resolve({ count: 1 });
         },
       },
-    } as never);
+    } as never, new FixedClock(new Date("2026-11-17T09:00:00.000Z")));
 
     const created = await repository.createSavedEventReminders(
       new Date("2026-11-17T09:00:00.000Z"),

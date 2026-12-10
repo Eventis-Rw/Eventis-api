@@ -5,6 +5,7 @@ import {
   toApiAccountType,
   toApiInterval,
   toApiPaymentMethod,
+  toApiPaymentPlatform,
   toPublicPaymentStatus,
   type ActiveSubscription,
   type AdminPaymentIntent,
@@ -53,8 +54,10 @@ export interface AdminPaymentResponse
     "account_type" | "installment_id" | "installment"
   > {
   id: string;
+  platform: "findlove" | "organiser" | null;
   account_type: "private" | "public" | null;
   installment_id: string | null;
+  organiser_plan_name: string | null;
   user: {
     id: string;
     phone: string;
@@ -77,6 +80,13 @@ export interface AccountSubscriptionResponse {
     starts_at: string;
     expires_at: string;
     days_remaining: number;
+    installment: InstallmentPlanResponse | null;
+  } | null;
+  /** Only when there is no active subscription: the most recent one that already ended. */
+  last_subscription: {
+    account_type: "private" | "public";
+    installment_id: string | null;
+    expires_at: string;
     installment: InstallmentPlanResponse | null;
   } | null;
 }
@@ -142,6 +152,7 @@ export function toAdminPaymentResponse(
   return {
     ...toPaymentBase(payment),
     id: payment.id,
+    platform: toApiPaymentPlatform(payment.purpose),
     account_type: payment.accountType
       ? toApiAccountType(payment.accountType)
       : null,
@@ -149,6 +160,7 @@ export function toAdminPaymentResponse(
     installment: payment.plan
       ? toInstallmentPlanResponse(payment.plan)
       : null,
+    organiser_plan_name: payment.organiserPlanName,
     user: {
       id: payment.user.id,
       phone: payment.user.phone,
@@ -163,6 +175,7 @@ export function toAccountSubscriptionResponse(
   accountType: FindLoveAccountType,
   active: ActiveSubscription | null,
   now: Date,
+  lastEnded: ActiveSubscription | null = null,
 ): AccountSubscriptionResponse {
   return {
     account_type: toApiAccountType(accountType),
@@ -184,5 +197,18 @@ export function toAccountSubscriptionResponse(
             : null,
         }
       : null,
+    last_subscription:
+      !active && lastEnded
+        ? {
+            account_type: lastEnded.accountType
+              ? toApiAccountType(lastEnded.accountType)
+              : toApiAccountType(accountType),
+            installment_id: lastEnded.installmentPlanId,
+            expires_at: lastEnded.expiresAt.toISOString(),
+            installment: lastEnded.plan
+              ? toInstallmentPlanResponse(lastEnded.plan)
+              : null,
+          }
+        : null,
   };
 }
