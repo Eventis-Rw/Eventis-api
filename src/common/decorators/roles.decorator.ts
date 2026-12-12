@@ -15,6 +15,7 @@ export const CONSOLE_PERMISSIONS = [
   "organisers:verify",
   "promotions:manage",
   "subscriptions:activate",
+  "payments:subscriptions:manage",
   "settings:manage",
   "chat:view",
   "chat:direct:view",

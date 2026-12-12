@@ -14,6 +14,7 @@ import {
 } from "./infrastructure/runtime/runtime.js";
 import { EngagementService } from "./modules/engagement/index.js";
 import { LiveCoinsReconciliationService } from "./modules/live/live-coins/application/live-coins-reconciliation.service.js";
+import { PaymentReconciliationService } from "./modules/payments/application/payment-reconciliation.service.js";
 import { AccountPurgeService } from "./modules/settings/index.js";
 
 
@@ -53,6 +54,9 @@ async function bootstrap(): Promise<void> {
     } catch (error) {
       logger.error("Could not run the account deletion purge", error);
     } finally {
+      // Single-threaded reentrancy guard, not a real race: nothing else ever
+      // writes `purging`, so there is no lost update across the prior await.
+      // eslint-disable-next-line require-atomic-updates
       purging = false;
     }
   };
@@ -71,11 +75,35 @@ async function bootstrap(): Promise<void> {
     } catch (error) {
       logger.error("Could not run the live coin purchase reconciliation sweep", error);
     } finally {
+      // Single-threaded reentrancy guard, not a real race: see the `purging` guard above.
+      // eslint-disable-next-line require-atomic-updates
       reconciling = false;
     }
   };
   await runReconciliationSweep();
   setInterval(() => void runReconciliationSweep(), env.LIVE_COINS_RECONCILIATION_INTERVAL_MINUTES * 60 * 1000);
+
+  const paymentsReconciliation = app.get(PaymentReconciliationService);
+  let reconcilingPayments = false;
+  const runPaymentsReconciliationSweep = async () => {
+    if (reconcilingPayments) return;
+    reconcilingPayments = true;
+    try {
+      const cutoff = new Date(Date.now() - env.PAYMENTS_RECONCILIATION_STALE_AFTER_MINUTES * 60 * 1000);
+      await paymentsReconciliation.sweepStalePendingPayments(cutoff);
+    } catch (error) {
+      logger.error("Could not run the subscriptions payments reconciliation sweep", error);
+    } finally {
+      // Single-threaded reentrancy guard, not a real race: see the `purging` guard above.
+      // eslint-disable-next-line require-atomic-updates
+      reconcilingPayments = false;
+    }
+  };
+  await runPaymentsReconciliationSweep();
+  setInterval(
+    () => void runPaymentsReconciliationSweep(),
+    env.PAYMENTS_RECONCILIATION_INTERVAL_MINUTES * 60 * 1000,
+  );
 }
 
 void bootstrap();

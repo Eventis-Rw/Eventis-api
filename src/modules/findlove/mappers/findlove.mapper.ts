@@ -2,7 +2,11 @@ import type { AgeVerification, LoveConnection } from "@prisma/client";
 
 import type { LoveProfileWithPhotos } from "../infrastructure/findlove.repository.js";
 
-export function ageFromDate(dateOfBirth: Date, now = new Date()): number {
+export function ageFromDate(
+  dateOfBirth: Date,
+  // eslint-disable-next-line no-restricted-syntax -- Default only; callers inject `now` for testability.
+  now = new Date(),
+): number {
   let age = now.getUTCFullYear() - dateOfBirth.getUTCFullYear();
   const month = now.getUTCMonth() - dateOfBirth.getUTCMonth();
   if (

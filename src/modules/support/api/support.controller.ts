@@ -10,9 +10,9 @@ import {
   Res,
   UseGuards,
 } from "@nestjs/common";
+import type { UploadPurpose } from "@prisma/client";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type {} from "@fastify/multipart";
-import type { SupportCategory, SupportStatus, UploadPurpose } from "@prisma/client";
 import { z } from "zod";
 
 import {
@@ -103,7 +103,7 @@ export class SupportController {
     body: z.infer<typeof supportReportSchema>,
   ) {
     return this.support.createReport(requireUser(user).userId, {
-      category: body.category as SupportCategory,
+      category: body.category,
       description: body.description,
       contactEmail: body.contactEmail,
       reference: body.reference,
@@ -129,7 +129,7 @@ export class SupportController {
     return this.support.listAll({
       page: query.page,
       limit: query.limit,
-      status: query.status as SupportStatus | undefined,
+      status: query.status,
     });
   }
 

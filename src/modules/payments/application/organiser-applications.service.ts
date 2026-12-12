@@ -8,7 +8,10 @@ import { PrismaService } from "../../../infrastructure/database/prisma.service.j
 import type { SendEmailInput } from "../../../infrastructure/email/email-provider.js";
 import { EmailService } from "../../../infrastructure/email/email.service.js";
 import { OrganisationsService } from "../../organisations/index.js";
-import { buildOrganiserApplicationDecisionEmail } from "../emails/organiser-application-emails.js";
+import {
+  buildOrganiserApplicationDecisionEmail,
+  buildOrganiserApplicationSubmittedEmail,
+} from "../emails/organiser-application-emails.js";
 
 type ApplicationInput = {
   name: string;
@@ -30,13 +33,13 @@ export class OrganiserApplicationsService {
   ) {}
 
   /**
-   * Sends a notification email immediately (no queue/Redis involved) and
-   * never throws — a flaky email provider must not fail the admin action
-   * that triggered it. Retries once before giving up.
+   * Enqueues onto the durable email queue (3 retries + backoff) and never
+   * throws into the admin action that triggered it. `jobId` makes a
+   * retried caller action a safe no-op instead of a duplicate email.
    */
-  private async notify(input: SendEmailInput): Promise<void> {
+  private async notify(input: SendEmailInput, jobId: string): Promise<void> {
     try {
-      await this.emails.sendWithRetry(input, { attempts: 2, delayMs: 500 });
+      await this.emails.sendBestEffort(input, jobId);
     } catch (err) {
       this.logger.error({ err, to: input.to, subject: input.subject }, "Failed to send email");
     }
@@ -50,7 +53,7 @@ export class OrganiserApplicationsService {
   }
 
   async create(userId: string, input: ApplicationInput) {
-    return this.prisma.$transaction(async (tx) => {
+    const app = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
       const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { accountType: true } });
       if (user.accountType === "POSTER") throw AppError.conflict(ERROR_CODES.VALIDATION_FAILED, "You already have organiser access.");
@@ -62,7 +65,7 @@ export class OrganiserApplicationsService {
         where: { userId, platform: "ORGANISER", status: { in: ["PENDING", "UNDER_REVIEW"] } },
         orderBy: { createdAt: "desc" },
       });
-      return tx.organiserApplication.create({
+      const created = await tx.organiserApplication.create({
         data: {
           userId,
           name: input.name,
@@ -73,7 +76,26 @@ export class OrganiserApplicationsService {
           manualPaymentId: pendingPayment?.id ?? null,
         },
       });
+      await tx.notification.createMany({
+        data: [{
+          userId, category: "ORGANIZERS", type: "organiser_application_submitted",
+          title: "Organiser application submitted",
+          body: "We received your organiser application. We'll let you know once it's been reviewed.",
+          dedupeKey: `organiser-application-submitted:${created.id}`,
+        }],
+        skipDuplicates: true,
+      });
+      return created;
     });
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+    if (user?.email) {
+      const email = buildOrganiserApplicationSubmittedEmail();
+      await this.notify(
+        { to: user.email, subject: email.subject, html: email.htmlContent, text: email.textContent },
+        `organiser-application-submitted:${app.id}`,
+      );
+    }
+    return app;
   }
 
   async list(page: number, limit: number) {
@@ -81,16 +103,34 @@ export class OrganiserApplicationsService {
       this.prisma.organiserApplication.findMany({ orderBy: { createdAt: "desc" }, skip: (page - 1) * limit, take: limit }),
       this.prisma.organiserApplication.count(),
     ]);
+    const userIds = items.map((item) => item.userId);
     const users = await this.prisma.user.findMany({
-      where: { id: { in: items.map((item) => item.userId) } },
+      where: { id: { in: userIds } },
       select: { id: true, displayName: true, email: true, phone: true },
     });
     const payments = await this.prisma.manualPaymentSubmission.findMany({
       where: { id: { in: items.flatMap((item) => item.manualPaymentId ? [item.manualPaymentId] : []) } },
     });
+    // The automatic (Paypack) checkout is a separate flow with no FK to
+    // OrganiserApplication — without this lookup, an applicant who paid through Paypack
+    // always showed "no payment submitted" here, even with a payment attempt in flight
+    // or a stuck/expired one an admin could recover with a recheck, because this screen
+    // only ever looked at ManualPaymentSubmission.
+    const automaticPayments = userIds.length
+      ? await this.prisma.paymentIntent.findMany({
+          where: { userId: { in: userIds }, purpose: "ORGANISER_PLAN" },
+          orderBy: { createdAt: "desc" },
+          include: { organiserSubscription: { include: { plan: true } } },
+        })
+      : [];
+    const latestAutomaticByUser = new Map<string, (typeof automaticPayments)[number]>();
+    for (const payment of automaticPayments) {
+      if (!latestAutomaticByUser.has(payment.userId)) latestAutomaticByUser.set(payment.userId, payment);
+    }
     return {
       items: items.map((item) => {
         const payment = payments.find((row) => row.id === item.manualPaymentId);
+        const automatic = item.manualPaymentId ? null : latestAutomaticByUser.get(item.userId) ?? null;
         return {
           ...item,
           user: users.find((user) => user.id === item.userId) ?? null,
@@ -100,6 +140,14 @@ export class OrganiserApplicationsService {
             plan: payment.planSnapshot, paymentMethod: payment.paymentMethodSnapshot,
             verifiedTransactionId: payment.verifiedTransactionId,
             receiptUploadId: payment.receiptUploadId, reviewedAt: payment.reviewedAt,
+          } : null,
+          automaticPayment: automatic ? {
+            id: automatic.id, reference: automatic.reference, status: automatic.status,
+            amountMinor: automatic.amountMinor.toString(), currency: automatic.currency,
+            planName: automatic.organiserSubscription?.plan.name ?? null,
+            providerTransactionId: automatic.providerTransactionId,
+            failureReason: automatic.failureReason,
+            expiresAt: automatic.expiresAt, paidAt: automatic.paidAt,
           } : null,
         };
       }),
@@ -116,13 +164,14 @@ export class OrganiserApplicationsService {
     if (updated.count !== 1) {
       throw AppError.conflict(ERROR_CODES.VALIDATION_FAILED, "The applicant must complete the organiser application before payment can be verified.");
     }
-    await tx.notification.create({
-      data: {
+    await tx.notification.createMany({
+      data: [{
         userId, category: "ORGANIZERS", type: "organiser_application_in_review",
         title: "Organiser application in review",
         body: "Your payment was verified and your organiser application is awaiting administrator review.",
         dedupeKey: `organiser-application-payment:${paymentId}`,
-      },
+      }],
+      skipDuplicates: true,
     });
   }
 
@@ -134,44 +183,73 @@ export class OrganiserApplicationsService {
     const result = await this.prisma.$transaction(async (tx) => {
       const app = await tx.organiserApplication.findUnique({ where: { id } });
       if (!app) throw AppError.notFound("That organiser application");
+      // Content review is independent of how (or whether yet) the applicant pays. A
+      // manual-payment applicant must first have that payment verified — paymentVerified()
+      // moves them to IN_REVIEW, unchanged below. An applicant with no manual payment
+      // linked (using, or intending to use, the automatic Paypack checkout) has no such
+      // precondition: their content can be decided as soon as it's submitted, since
+      // approval and an automatic payment can land in either order.
+      const decidableFrom: Array<typeof app.status> = app.manualPaymentId ? ["IN_REVIEW"] : ["PENDING_PAYMENT", "IN_REVIEW"];
       const changed = await tx.organiserApplication.updateMany({
-        where: { id, status: "IN_REVIEW" },
+        where: { id, status: { in: decidableFrom } },
         data: { status: decision, reviewedAt: now, reviewedBy: actorId, rejectionReason: decision === "REJECTED" ? rejectionReason ?? null : null },
       });
       if (!changed.count) {
         const current = await tx.organiserApplication.findUniqueOrThrow({ where: { id } });
         if (current.status === decision) return { app: current, changed: false };
-        throw AppError.conflict(ERROR_CODES.VALIDATION_FAILED, "Only applications in review can be decided.");
+        throw AppError.conflict(ERROR_CODES.VALIDATION_FAILED, "Only an application awaiting a decision can be reviewed.");
       }
-      const payment = app.manualPaymentId ? await tx.manualPaymentSubmission.findUnique({ where: { id: app.manualPaymentId } }) : null;
-      if (!payment || payment.status !== "APPROVED" || payment.userId !== app.userId || payment.platform !== "ORGANISER" || !payment.organiserPlanId) {
-        throw AppError.conflict(ERROR_CODES.VALIDATION_FAILED, "The application does not have a verified organiser payment.");
-      }
-      if (decision === "APPROVED") {
-        const snapshot = payment.planSnapshot;
-        if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) throw new Error("Invalid organiser payment plan snapshot");
-        const durationDays = snapshot.durationDays;
-        const postQuota = snapshot.postQuota;
-        if (typeof durationDays !== "number" || (postQuota !== null && typeof postQuota !== "number")) throw new Error("Invalid organiser payment plan terms");
-        await this.organisations.activateFromManualPayment(app.userId, payment.organiserPlanId, now, tx, {
-          durationDays, postQuota, priceMinor: payment.amountMinor,
+      let hasAccess = false;
+      if (app.manualPaymentId) {
+        // Existing manual flow, unchanged: payment verification and content approval
+        // happen together in this one action, since a verified manual payment is the
+        // applicant's only proof of payment.
+        const payment = await tx.manualPaymentSubmission.findUnique({ where: { id: app.manualPaymentId } });
+        if (!payment || payment.status !== "APPROVED" || payment.userId !== app.userId || payment.platform !== "ORGANISER" || !payment.organiserPlanId) {
+          throw AppError.conflict(ERROR_CODES.VALIDATION_FAILED, "The application does not have a verified organiser payment.");
+        }
+        if (decision === "APPROVED") {
+          const snapshot = payment.planSnapshot;
+          if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) throw new Error("Invalid organiser payment plan snapshot");
+          const durationDays = snapshot.durationDays;
+          const postQuota = snapshot.postQuota;
+          if (typeof durationDays !== "number" || (postQuota !== null && typeof postQuota !== "number")) throw new Error("Invalid organiser payment plan terms");
+          await this.organisations.activateFromManualPayment(app.userId, payment.organiserPlanId, now, tx, {
+            durationDays, postQuota, priceMinor: payment.amountMinor,
+          });
+          const org = await tx.organisation.create({
+            data: { ownerId: app.userId, name: app.name, description: app.description, activities: app.activities, location: app.location, website: app.website },
+          });
+          await tx.organisationMember.create({ data: { organisationId: org.id, userId: app.userId, role: "OWNER" } });
+          await tx.user.update({ where: { id: app.userId }, data: { accountType: "POSTER", activeOrganisationId: org.id } });
+          hasAccess = true;
+        }
+        await tx.auditLog.create({
+          data: { actorId, actorRole: "admin", action: `organiser.application.${decision.toLowerCase()}`, subjectType: "OrganiserApplication", subjectId: id, changes: { reason: rejectionReason ?? null, paymentId: payment.id } },
         });
-        const org = await tx.organisation.create({
-          data: { ownerId: app.userId, name: app.name, description: app.description, activities: app.activities, location: app.location, website: app.website },
+      } else {
+        // Automatic/Paypack-path applicant (or one with no payment submitted yet):
+        // approving the content doesn't by itself grant access — if a payment has
+        // already succeeded, this activates it right now; otherwise access activates
+        // automatically the moment one later does (OrganisationRepository.activateSubscription).
+        if (decision === "APPROVED") {
+          hasAccess = await this.organisations.grantAccessIfSubscriptionActive(app.userId, tx);
+        }
+        await tx.auditLog.create({
+          data: { actorId, actorRole: "admin", action: `organiser.application.${decision.toLowerCase()}`, subjectType: "OrganiserApplication", subjectId: id, changes: { reason: rejectionReason ?? null } },
         });
-        await tx.organisationMember.create({ data: { organisationId: org.id, userId: app.userId, role: "OWNER" } });
-        await tx.user.update({ where: { id: app.userId }, data: { activeOrganisationId: org.id } });
       }
-      await tx.auditLog.create({
-        data: { actorId, actorRole: "admin", action: `organiser.application.${decision.toLowerCase()}`, subjectType: "OrganiserApplication", subjectId: id, changes: { reason: rejectionReason ?? null, paymentId: payment.id } },
-      });
-      await tx.notification.create({
-        data: {
+      const approvedBody = hasAccess
+        ? "Your organiser account is approved. You can now open your dashboard."
+        : "Your organiser application is approved. Your dashboard unlocks as soon as your plan payment is confirmed.";
+      await tx.notification.createMany({
+        data: [{
           userId: app.userId, category: "ORGANIZERS", type: `organiser_application_${decision.toLowerCase()}`,
           title: decision === "APPROVED" ? "Organiser application approved" : "Organiser application rejected",
-          body: decision === "APPROVED" ? "Your organiser account is approved. You can now open your dashboard." : `Your organiser application was rejected: ${rejectionReason}`,
+          body: decision === "APPROVED" ? approvedBody : `Your organiser application was rejected: ${rejectionReason}`,
           dedupeKey: `organiser-application-decision:${id}`,
-        },
+        }],
+        skipDuplicates: true,
       });
       return { app: await tx.organiserApplication.findUniqueOrThrow({ where: { id } }), changed: true };
     });
@@ -182,7 +260,10 @@ export class OrganiserApplicationsService {
           decision,
           rejectionReason: decision === "REJECTED" ? rejectionReason ?? null : null,
         });
-        await this.notify({ to: user.email, subject: email.subject, html: email.htmlContent, text: email.textContent });
+        await this.notify(
+          { to: user.email, subject: email.subject, html: email.htmlContent, text: email.textContent },
+          `organiser-application-decision:${id}`,
+        );
       }
     }
     return result.app;

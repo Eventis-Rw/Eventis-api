@@ -41,8 +41,20 @@ type AdminPaymentRow = Prisma.PaymentIntentGetPayload<{
         lastName: true;
       };
     };
+    organiserSubscription: { include: { plan: true } };
   };
 }>;
+
+export interface WebhookEventHistoryRecord {
+  readonly id: string;
+  readonly provider: string;
+  readonly providerEventId: string;
+  readonly eventType: string;
+  readonly signatureValid: boolean;
+  readonly processedAt: Date | null;
+  readonly processingError: string | null;
+  readonly receivedAt: Date;
+}
 
 type SubscriptionWithDetails = Prisma.ServiceSubscriptionGetPayload<{
   include: { installmentPlan: true; paymentIntent: true };
@@ -295,6 +307,41 @@ export class PaymentRepository {
     return row ? toPaymentWithPlanDomain(row) : null;
   }
 
+  async findUserContact(
+    userId: string,
+  ): Promise<{ email: string | null; displayName: string | null } | null> {
+    return this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true, displayName: true },
+    });
+  }
+
+  /** In-app notification (the member's notification inbox, GET /me/notifications) —
+   * separate from, and in addition to, the email sent alongside it. createMany with
+   * skipDuplicates makes this safe against a duplicate webhook delivery or a retried
+   * activation calling it again with the same dedupeKey: the unique
+   * (userId, dedupeKey) constraint silently drops the repeat instead of throwing. */
+  async createNotification(input: {
+    userId: string;
+    category: "ORGANIZERS" | "FINDLOVE";
+    type: string;
+    title: string;
+    body: string;
+    dedupeKey: string;
+  }): Promise<void> {
+    await this.prisma.notification.createMany({ data: [input], skipDuplicates: true });
+  }
+
+  async findPaymentByProviderTransactionId(
+    providerTransactionId: string,
+  ): Promise<PaymentIntentWithPlan | null> {
+    const row = await this.prisma.paymentIntent.findFirst({
+      where: { providerTransactionId },
+      include: { installmentPlan: true },
+    });
+    return row ? toPaymentWithPlanDomain(row) : null;
+  }
+
   async findPaymentByIdempotencyKey(
     userId: string,
     idempotencyKey: string,
@@ -321,6 +368,28 @@ export class PaymentRepository {
         paymentMethod: input.paymentMethod,
         status: { in: [...PENDING_PAYMENT_STATUSES] },
         createdAt: { gte: input.since },
+        expiresAt: { gt: input.now },
+      },
+      orderBy: { createdAt: "desc" },
+      include: { installmentPlan: true },
+    });
+    return row ? toPaymentWithPlanDomain(row) : null;
+  }
+
+  /** The user's own most recent still-in-flight payment for a purpose, regardless of
+   * which plan/installment it was for — lets a checkout screen show "you already have
+   * a payment pending" instead of silently letting the user start another one. */
+  async findPendingPaymentForUser(input: {
+    userId: string;
+    purpose: PaymentPurposeCode;
+    now: Date;
+  }): Promise<PaymentIntentWithPlan | null> {
+    const row = await this.prisma.paymentIntent.findFirst({
+      where: {
+        userId: input.userId,
+        purpose: input.purpose,
+        provider: { not: "admin_recorded" },
+        status: { in: [...PENDING_PAYMENT_STATUSES] },
         expiresAt: { gt: input.now },
       },
       orderBy: { createdAt: "desc" },
@@ -418,7 +487,7 @@ export class PaymentRepository {
     payment: PaymentIntent;
     plan: InstallmentPlan;
     now: Date;
-  }): Promise<ServiceSubscription> {
+  }): Promise<{ subscription: ServiceSubscription; created: boolean }> {
     try {
       return await this.prisma.$transaction(async (tx) => {
         const intent = await tx.paymentIntent.findUniqueOrThrow({
@@ -440,7 +509,7 @@ export class PaymentRepository {
               failureReason: null,
             },
           });
-          return toSubscriptionDomain(existing);
+          return { subscription: toSubscriptionDomain(existing), created: false };
         }
 
         const current = await tx.serviceSubscription.findFirst({
@@ -484,7 +553,7 @@ export class PaymentRepository {
             failureReason: null,
           },
         });
-        return toSubscriptionDomain(created);
+        return { subscription: toSubscriptionDomain(created), created: true };
       });
     } catch (error) {
       if (!isUniqueConstraintError(error)) throw error;
@@ -492,7 +561,7 @@ export class PaymentRepository {
         where: { paymentIntentId: input.payment.id },
       });
       if (!existing) throw error;
-      return toSubscriptionDomain(existing);
+      return { subscription: toSubscriptionDomain(existing), created: false };
     }
   }
 
@@ -567,17 +636,40 @@ export class PaymentRepository {
     return row ? toActiveSubscriptionDomain(row) : null;
   }
 
+  /**
+   * The member's most recent FindLove subscription that has already ended (not revoked).
+   * Lets the membership screen say which plan ran out and when, so renewing it is one tap.
+   */
+  async findLatestEndedSubscription(
+    userId: string,
+    now: Date,
+  ): Promise<ActiveSubscription | null> {
+    const row = await this.prisma.serviceSubscription.findFirst({
+      where: {
+        userId,
+        service: FINDLOVE_SERVICE,
+        revokedAt: null,
+        expiresAt: { lte: now },
+      },
+      orderBy: { expiresAt: "desc" },
+      include: { installmentPlan: true, paymentIntent: true },
+    });
+    return row ? toActiveSubscriptionDomain(row) : null;
+  }
+
   async listPayments(input: {
     page: number;
     limit: number;
     statuses?: PaymentStatus[] | undefined;
     accountType?: FindLoveAccountType | undefined;
     paymentMethod?: PaymentMethod | undefined;
+    purposes?: PaymentPurposeCode[] | undefined;
   }): Promise<{ items: AdminPaymentIntent[]; total: number }> {
     const where: Prisma.PaymentIntentWhereInput = {
       ...(input.statuses ? { status: { in: input.statuses } } : {}),
       ...(input.accountType ? { accountType: input.accountType } : {}),
       ...(input.paymentMethod ? { paymentMethod: input.paymentMethod } : {}),
+      ...(input.purposes ? { purpose: { in: input.purposes } } : {}),
     };
     const skip = (input.page - 1) * input.limit;
     const [rows, total] = await Promise.all([
@@ -597,11 +689,94 @@ export class PaymentRepository {
               lastName: true,
             },
           },
+          organiserSubscription: { include: { plan: true } },
         },
       }),
       this.prisma.paymentIntent.count({ where }),
     ]);
     return { items: rows.map(toAdminPaymentDomain), total };
+  }
+
+  /** Stale, provider-confirmable automatic payments for the reconciliation sweep —
+   * scoped to the subscriptions Paypack app only (the feature this sweep owns). */
+  async findStalePendingPayments(
+    provider: string,
+    cutoff: Date,
+    limit: number,
+  ): Promise<PaymentIntentWithPlan[]> {
+    const rows = await this.prisma.paymentIntent.findMany({
+      where: {
+        provider,
+        status: { in: [...PENDING_PAYMENT_STATUSES] },
+        providerTransactionId: { not: null },
+        createdAt: { lt: cutoff },
+      },
+      orderBy: { createdAt: "asc" },
+      take: limit,
+      include: { installmentPlan: true },
+    });
+    return rows.map(toPaymentWithPlanDomain);
+  }
+
+  /**
+   * True if any already-processed webhook event on file for this payment reported a
+   * successful cash-in — the ground truth our own system already recorded, independent
+   * of whether a fresh live call to Paypack's find-by-ref endpoint can still see a
+   * usable status for it. That endpoint has been observed to stop returning a `status`
+   * field at all for an older/already-settled transaction, which a naive live recheck
+   * would otherwise misread as "still pending" and even flip to EXPIRED — clobbering a
+   * payment the webhook already confirmed succeeded. Checked first, before any live
+   * provider call, so a recheck never contradicts our own recorded webhook history.
+   */
+  async hasSuccessfulWebhookEvent(paymentIntentId: string): Promise<boolean> {
+    const rows = await this.prisma.providerWebhookEvent.findMany({
+      where: { paymentIntentId, processedAt: { not: null } },
+      select: { payload: true },
+    });
+    return rows.some((row) => {
+      const payload = row.payload as { data?: { status?: string; kind?: string } } | null;
+      const status = payload?.data?.status;
+      return payload?.data?.kind === "CASHIN" && (status === "successful" || status === "success");
+    });
+  }
+
+  async findWebhookEventsForPayment(
+    paymentIntentId: string,
+  ): Promise<WebhookEventHistoryRecord[]> {
+    const rows = await this.prisma.providerWebhookEvent.findMany({
+      where: { paymentIntentId },
+      orderBy: { receivedAt: "desc" },
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      provider: row.provider,
+      providerEventId: row.providerEventId,
+      eventType: row.eventType,
+      signatureValid: row.signatureValid,
+      processedAt: row.processedAt,
+      processingError: row.processingError,
+      receivedAt: row.receivedAt,
+    }));
+  }
+
+  async auditLog(data: {
+    actorId: string | null;
+    actorRole?: string;
+    action: string;
+    subjectType: "PaymentIntent";
+    subjectId: string;
+    changes: Prisma.InputJsonValue;
+  }): Promise<void> {
+    await this.prisma.auditLog.create({
+      data: {
+        actorId: data.actorId,
+        actorRole: data.actorRole ?? "system",
+        action: data.action,
+        subjectType: data.subjectType,
+        subjectId: data.subjectId,
+        changes: data.changes,
+      },
+    });
   }
 }
 
@@ -660,6 +835,7 @@ function toAdminPaymentDomain(row: AdminPaymentRow): AdminPaymentIntent {
     plan: row.installmentPlan
       ? toInstallmentPlanDomain(row.installmentPlan)
       : null,
+    organiserPlanName: row.organiserSubscription?.plan.name ?? null,
     user: {
       id: row.user.id,
       phone: row.user.phone ?? "",

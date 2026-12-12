@@ -27,6 +27,7 @@ export const listPaymentsDto = z.object({
   status: publicPaymentStatus.optional(),
   account_type: accountType.optional(),
   payment_method: paymentMethod.optional(),
+  platform: z.enum(["findlove", "organiser"]).optional(),
 });
 
 export const updateAccountTypeDto = z

@@ -38,7 +38,7 @@ export class AccountPurgeService {
         await this.organisations.cancelAllSubscriptionsForUser(user.id);
         await this.findlove.revokeActiveSubscriptions(user.id, now);
         if (user.avatarUrl) {
-          await this.storage.deleteFile(user.avatarUrl).catch((error) => {
+          await this.storage.deleteFile(user.avatarUrl).catch((error: unknown) => {
             this.logger.warn(
               { err: error, userId: user.id },
               "Could not delete a purged account's avatar file",

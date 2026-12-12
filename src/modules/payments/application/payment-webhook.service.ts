@@ -2,7 +2,11 @@ import { Inject, Injectable } from "@nestjs/common";
 
 import { Clock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
-import { isTerminalPaymentStatus } from "../domain/payment.js";
+import {
+  canApplyWebhookSuccess,
+  isRecoveryFromTerminal,
+  isTerminalPaymentStatus,
+} from "../domain/payment.js";
 import { PaymentRepository } from "../infrastructure/payment.repository.js";
 import {
   PAYMENT_GATEWAY,
@@ -40,8 +44,21 @@ export class PaymentWebhookService {
   ) {}
 
   async process(input: PaymentWebhookInput): Promise<PaymentWebhookResult> {
+    return this.processForProvider(this.provider, input);
+  }
+
+  /**
+   * The provider-agnostic core of webhook processing (dedupe, amount/currency guard,
+   * terminal-state protection) — shared by the generic aggregator webhook (`process()`
+   * above) and any other provider-specific webhook (e.g. the subscriptions Paypack
+   * webhook), so this logic is proven once, not duplicated per gateway.
+   */
+  async processForProvider(
+    provider: PaymentProvider,
+    input: PaymentWebhookInput,
+  ): Promise<PaymentWebhookResult> {
     if (
-      !this.provider.verifyWebhook({
+      !provider.verifyWebhook({
         rawBody: input.rawBody,
         signature: input.signature,
       })
@@ -49,13 +66,18 @@ export class PaymentWebhookService {
       throw AppError.unauthenticated("Invalid payment webhook signature");
     }
 
-    const payment = await this.payments.findPaymentByIdentifier(
-      input.paymentReference,
-    );
+    // Our own reference (e.g. "PAY-123") first; falls back to the gateway's own
+    // transaction id, since some providers' webhooks (Paypack) only carry their own ref,
+    // not ours — see PaypackSubscriptionsWebhookService.
+    const payment =
+      (await this.payments.findPaymentByIdentifier(input.paymentReference)) ??
+      (await this.payments.findPaymentByProviderTransactionId(
+        input.paymentReference,
+      ));
     if (!payment) throw AppError.notFound("Payment");
     if (
       payment.provider === "admin_recorded" ||
-      payment.provider !== this.provider.name
+      payment.provider !== provider.name
     )
       throw AppError.validation({
         payment_reference: [
@@ -64,7 +86,7 @@ export class PaymentWebhookService {
       });
 
     const { event, duplicate } = await this.payments.recordWebhookEvent({
-      provider: this.provider.name,
+      provider: provider.name,
       providerEventId: input.providerEventId,
       paymentIntentId: payment.id,
       eventType: input.eventType,
@@ -90,7 +112,17 @@ export class PaymentWebhookService {
       }
 
       const now = this.clock.now();
-      if (input.status === "succeeded") {
+      if (input.status === "succeeded" && canApplyWebhookSuccess(payment.status)) {
+        if (isRecoveryFromTerminal(payment.status)) {
+          await this.payments.auditLog({
+            actorId: null,
+            actorRole: "system",
+            action: "payment.webhook.recovered_from_terminal",
+            subjectType: "PaymentIntent",
+            subjectId: payment.id,
+            changes: { from: payment.status, providerEventId: input.providerEventId },
+          });
+        }
         const updated = await this.payments.updatePaymentIntent(payment.id, {
           status: "PROVIDER_REQUESTED",
           providerTransactionId:
@@ -98,6 +130,7 @@ export class PaymentWebhookService {
         });
         await this.completions.dispatchSucceeded(updated, now);
       } else if (
+        input.status !== "succeeded" &&
         payment.status !== "SUCCEEDED" &&
         !(
           isTerminalPaymentStatus(payment.status) &&
@@ -112,7 +145,7 @@ export class PaymentWebhookService {
               : input.status === "cancelled"
                 ? "CANCELLED"
                 : "UNKNOWN";
-        await this.payments.updatePaymentIntent(payment.id, {
+        const updated = await this.payments.updatePaymentIntent(payment.id, {
           status,
           providerTransactionId:
             input.providerTransactionId ?? payment.providerTransactionId,
@@ -121,6 +154,9 @@ export class PaymentWebhookService {
               ? (input.message ?? "The payment provider rejected the payment.")
               : null,
         });
+        if (status === "FAILED" || status === "CANCELLED") {
+          await this.completions.dispatchFailed(updated, now);
+        }
       }
 
       await this.payments.markWebhookEventProcessed(event.id, {

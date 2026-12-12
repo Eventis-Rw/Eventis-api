@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import type { ListEntryRecord, ListRecord } from "../domain/chat.js";
+
 import { toListResponse, type ChatPublicProfile } from "./chat.mapper.js";
 
 function entry(overrides: Partial<ListEntryRecord>): ListEntryRecord {
