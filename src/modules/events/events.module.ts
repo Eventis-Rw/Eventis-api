@@ -11,6 +11,7 @@ import { EventsController } from "./api/events.controller.js";
 import { StatusesController } from "./api/statuses.controller.js";
 import { CreateEventService } from "./application/create-event.service.js";
 import { DeleteEventService } from "./application/delete-event.service.js";
+import { EventChangeRegistry } from "./application/event-change.registry.js";
 import { EventPresentationService } from "./application/event-presentation.service.js";
 import { GetEventService } from "./application/get-event.service.js";
 import { ListEventsService } from "./application/list-events.service.js";
@@ -30,6 +31,7 @@ import { StatusRepository } from "./infrastructure/status.repository.js";
     GetEventService,
     UpdateEventService,
     DeleteEventService,
+    EventChangeRegistry,
     EventPresentationService,
     ListEventsService,
     ShareEventService,
@@ -44,6 +46,7 @@ import { StatusRepository } from "./infrastructure/status.repository.js";
     UpdateEventService,
     DeleteEventService,
     ListEventsService,
+    EventChangeRegistry,
   ],
 })
 export class EventsModule {}

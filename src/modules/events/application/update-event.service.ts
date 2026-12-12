@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 
 import { AppError } from "../../../common/errors/app-error.js";
 import {
@@ -7,6 +7,8 @@ import {
 } from "../../../infrastructure/storage/storage.service.js";
 import { applyEventUpdate, type EventStatus } from "../domain/event.js";
 import { EventRepository } from "../infrastructure/event.repository.js";
+
+import { EventChangeRegistry } from "./event-change.registry.js";
 
 export interface UpdateEventCoverFile {
   filename: string;
@@ -47,6 +49,7 @@ export class UpdateEventService {
   constructor(
     private readonly events: EventRepository,
     private readonly storage: StorageService,
+    @Optional() private readonly eventChanges?: EventChangeRegistry,
   ) {}
 
   async execute(eventId: string, userId: string, input: UpdateEventInput) {
@@ -134,6 +137,10 @@ export class UpdateEventService {
         existing.coverImage !== updated.coverImage
       ) {
         await this.storage.deleteFile(existing.coverImage);
+      }
+
+      if (this.eventChanges) {
+        await this.eventChanges.dispatchUpdated({ previous: existing, updated });
       }
 
       return updated;

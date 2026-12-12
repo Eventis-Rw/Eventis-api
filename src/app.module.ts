@@ -21,6 +21,7 @@ import { PaymentsModule } from "./modules/payments/index.js";
 import { PlatformModule } from "./modules/platform/index.js";
 import { SettingsModule } from "./modules/settings/index.js";
 import { SupportModule } from "./modules/support/index.js";
+import { TicketingModule } from "./modules/ticketing/index.js";
 
 @Module({
   imports: [
@@ -76,6 +77,7 @@ import { SupportModule } from "./modules/support/index.js";
     FindLoveModule,
     SupportModule,
     AdminDashboardModule,
+    TicketingModule,
   ],
 })
 export class AppModule {}

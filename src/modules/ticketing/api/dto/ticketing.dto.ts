@@ -1,0 +1,200 @@
+import { z } from "zod";
+
+import {
+  DEFAULT_PER_ORDER_MAX,
+  MAX_ORDER_QUANTITY,
+  type TicketPaymentMethod,
+  type TicketingMode,
+} from "../../domain/ticketing.js";
+
+const moneyMinorSchema = z
+  .union([
+    z.bigint().min(0n),
+    z.number().int().min(0),
+    z.string().trim().regex(/^\d+$/, "price_minor must be a non-negative integer string"),
+  ])
+  .transform((value) => BigInt(value));
+
+const ticketingModeSchema = z
+  .enum(["in_app", "external", "IN_APP", "EXTERNAL"])
+  .default("in_app")
+  .transform((value): TicketingMode =>
+    value.toUpperCase() === "EXTERNAL" ? "EXTERNAL" : "IN_APP",
+  );
+
+const tierInputSchema = z
+  .object({
+    id: z.string().trim().max(80).optional(),
+    name: z.string().trim().min(1).max(80),
+    description: z.string().trim().max(300).nullable().optional(),
+    price_minor: moneyMinorSchema.optional(),
+    priceMinor: moneyMinorSchema.optional(),
+    price: moneyMinorSchema.optional(),
+    currency: z.string().trim().length(3).toUpperCase().default("RWF"),
+    capacity: z.number().int().min(1).max(1_000_000).nullable().optional(),
+    per_order_max: z.number().int().min(1).max(MAX_ORDER_QUANTITY).optional(),
+    perOrderMax: z.number().int().min(1).max(MAX_ORDER_QUANTITY).optional(),
+    is_active: z.boolean().optional(),
+    isActive: z.boolean().optional(),
+    sales_end_at: z.coerce.date().nullable().optional(),
+    salesEndAt: z.coerce.date().nullable().optional(),
+  })
+  .transform((t, ctx) => {
+    const priceMinor = t.price_minor ?? t.priceMinor ?? t.price;
+    if (priceMinor === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "price_minor is required",
+        path: ["price_minor"],
+      });
+      return z.NEVER;
+    }
+    return {
+      id: t.id,
+      name: t.name,
+      description: t.description ?? null,
+      priceMinor,
+      currency: t.currency,
+      capacity: t.capacity ?? null,
+      perOrderMax: t.per_order_max ?? t.perOrderMax ?? DEFAULT_PER_ORDER_MAX,
+      isActive: t.is_active ?? t.isActive ?? true,
+      salesEndAt: t.sales_end_at ?? t.salesEndAt ?? null,
+    };
+  });
+
+export const upsertTicketingConfigDto = z
+  .object({
+    mode: ticketingModeSchema,
+    rsvp_enabled: z.boolean().optional(),
+    rsvpEnabled: z.boolean().optional(),
+    currency: z.string().trim().length(3).toUpperCase().default("RWF"),
+    tiers: z.array(tierInputSchema).min(1).max(30),
+  })
+  .transform((body) => ({
+    mode: body.mode,
+    rsvpEnabled: body.rsvp_enabled ?? body.rsvpEnabled ?? true,
+    currency: body.currency,
+    tiers: body.tiers.map((tier, index) => ({
+      ...tier,
+      position: index,
+    })),
+  }));
+
+export type UpsertTicketingConfigDto = z.infer<typeof upsertTicketingConfigDto>;
+
+export const createTableHoldDto = z
+  .object({
+    table_id: z.string().trim().min(1).max(80).optional(),
+    tableId: z.string().trim().min(1).max(80).optional(),
+    tier_id: z.string().uuid().optional(),
+    tierId: z.string().uuid().optional(),
+    quantity: z.number().int().min(1).max(MAX_ORDER_QUANTITY).default(1),
+  })
+  .transform((body) => ({
+    tableId: body.table_id ?? body.tableId,
+    tierId: body.tier_id ?? body.tierId,
+    quantity: body.quantity,
+  }))
+  .refine((body) => Boolean(body.tableId || body.tierId), {
+    message: "Either table_id or tier_id must be provided",
+    path: ["table_id"],
+  });
+
+export type CreateTableHoldDto = z.infer<typeof createTableHoldDto>;
+
+const paymentMethodSchema = z
+  .enum(["mtn_momo", "airtel_money", "free", "MTN_MOMO", "AIRTEL_MONEY", "FREE"])
+  .transform((value): TicketPaymentMethod => {
+    const upper = value.toUpperCase();
+    if (upper === "AIRTEL_MONEY") return "AIRTEL_MONEY";
+    if (upper === "FREE") return "FREE";
+    return "MTN_MOMO";
+  });
+
+export const checkoutBookingDto = z
+  .object({
+    event_id: z.string().uuid().optional(),
+    eventId: z.string().uuid().optional(),
+    tier_id: z.string().trim().min(1).max(80).optional(),
+    tierId: z.string().trim().min(1).max(80).optional(),
+    table_id: z.string().trim().min(1).max(80).optional(),
+    tableId: z.string().trim().min(1).max(80).optional(),
+    hold_id: z.string().uuid().optional(),
+    holdId: z.string().uuid().optional(),
+    quantity: z.number().int().min(1).max(MAX_ORDER_QUANTITY).default(1),
+    attendee_name: z.string().trim().min(1).max(120).optional(),
+    attendeeName: z.string().trim().min(1).max(120).optional(),
+    guest_names: z.array(z.string().trim().min(1).max(120)).max(MAX_ORDER_QUANTITY).optional(),
+    guestNames: z.array(z.string().trim().min(1).max(120)).max(MAX_ORDER_QUANTITY).optional(),
+    delivery_email: z.string().trim().email().max(255).optional(),
+    deliveryEmail: z.string().trim().email().max(255).optional(),
+    attendee_email: z.string().trim().email().max(255).optional(),
+    attendeeEmail: z.string().trim().email().max(255).optional(),
+    attendee_phone: z.string().trim().min(9).max(30).optional(),
+    attendeePhone: z.string().trim().min(9).max(30).optional(),
+    phone_number: z.string().trim().min(9).max(30).optional(),
+    payment_method: paymentMethodSchema.optional(),
+    paymentMethod: paymentMethodSchema.optional(),
+  })
+  .transform((body) => ({
+    eventId: body.event_id ?? body.eventId ?? "",
+    tierId: body.tier_id ?? body.tierId,
+    tableId: body.table_id ?? body.tableId,
+    holdId: body.hold_id ?? body.holdId,
+    quantity: body.quantity,
+    attendeeName: body.attendee_name ?? body.attendeeName,
+    guestNames: body.guest_names ?? body.guestNames,
+    deliveryEmail:
+      body.delivery_email ??
+      body.deliveryEmail ??
+      body.attendee_email ??
+      body.attendeeEmail,
+    attendeePhone:
+      body.attendee_phone ?? body.attendeePhone ?? body.phone_number,
+    paymentMethod: body.payment_method ?? body.paymentMethod,
+  }))
+  .refine((body) => body.eventId.length > 0, {
+    message: "event_id is required",
+    path: ["event_id"],
+  });
+
+export type CheckoutBookingDto = z.infer<typeof checkoutBookingDto>;
+
+export const checkInScanDto = z
+  .object({
+    qr_payload: z.string().trim().min(1).max(2000).optional(),
+    qrPayload: z.string().trim().min(1).max(2000).optional(),
+    ticket_code: z.string().trim().min(1).max(80).optional(),
+    ticketCode: z.string().trim().min(1).max(80).optional(),
+    client_scan_id: z.string().trim().min(1).max(80).optional(),
+    clientScanId: z.string().trim().min(1).max(80).optional(),
+  })
+  .transform((body) => ({
+    rawQrOrCode:
+      body.qr_payload ??
+      body.qrPayload ??
+      body.ticket_code ??
+      body.ticketCode ??
+      "",
+    clientScanId: body.client_scan_id ?? body.clientScanId,
+  }))
+  .refine((body) => body.rawQrOrCode.length > 0, {
+    message: "qr_payload or ticket_code is required",
+    path: ["qr_payload"],
+  });
+
+export type CheckInScanDto = z.infer<typeof checkInScanDto>;
+
+export const manualCheckInDto = z
+  .object({
+    checked_in: z.boolean().optional(),
+    checkedIn: z.boolean().optional(),
+    client_scan_id: z.string().trim().min(1).max(80).optional(),
+    clientScanId: z.string().trim().min(1).max(80).optional(),
+  })
+  .transform((body) => ({
+    checkedIn: body.checked_in ?? body.checkedIn ?? true,
+    clientScanId: body.client_scan_id ?? body.clientScanId,
+  }));
+
+export type ManualCheckInDto = z.infer<typeof manualCheckInDto>;

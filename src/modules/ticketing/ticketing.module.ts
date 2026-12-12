@@ -1,0 +1,47 @@
+import { Module } from "@nestjs/common";
+
+import { EmailModule } from "../../infrastructure/email/email.module.js";
+import { PushModule } from "../../infrastructure/push/push.module.js";
+import { EventsModule } from "../events/index.js";
+import { PaymentsModule } from "../payments/index.js";
+import { PlatformModule } from "../platform/index.js";
+
+import { TicketingController } from "./api/ticketing.controller.js";
+import { TableHoldService } from "./application/table-hold.service.js";
+import { TicketCheckInService } from "./application/ticket-checkin.service.js";
+import { TicketCheckoutService } from "./application/ticket-checkout.service.js";
+import { TicketCompletionRegistrar } from "./application/ticket-completion.registrar.js";
+import { TicketEmailService } from "./application/ticket-email.service.js";
+import { TicketEventChangeRegistrar } from "./application/ticket-event-change.registrar.js";
+import { TicketNotificationService } from "./application/ticket-notification.service.js";
+import { TicketingConfigService } from "./application/ticketing-config.service.js";
+import { VenueLayoutService } from "./application/venue-layout.service.js";
+import { TicketingRepository } from "./infrastructure/ticketing.repository.js";
+
+@Module({
+  // The payments module owns provider gateways & webhooks; ticketing never talks
+  // to a payment provider directly and registers completion via PaymentCompletionRegistry.
+  // EventsModule owns event updates; ticketing subscribes one-way via EventChangeRegistry.
+  imports: [PaymentsModule, PlatformModule, EventsModule, EmailModule, PushModule],
+  controllers: [TicketingController],
+  providers: [
+    TicketingRepository,
+    TicketingConfigService,
+    VenueLayoutService,
+    TableHoldService,
+    TicketEmailService,
+    TicketNotificationService,
+    TicketCheckoutService,
+    TicketCheckInService,
+    TicketCompletionRegistrar,
+    TicketEventChangeRegistrar,
+  ],
+  exports: [
+    TicketingConfigService,
+    VenueLayoutService,
+    TableHoldService,
+    TicketCheckoutService,
+    TicketCheckInService,
+  ],
+})
+export class TicketingModule {}
