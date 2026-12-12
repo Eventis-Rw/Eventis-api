@@ -110,16 +110,22 @@ describe("free and paid entry", () => {
     expect(event.bookingUrl).toBeNull();
   });
 
-  it("paid entry needs the external ticket link but not a price", () => {
-    const event = createEvent({ ...props, isPaid: true, bookingUrl: tickets }, now);
-    expect(event.isPaid).toBe(true);
-    expect(event.priceMinor).toBeNull();
-    expect(event.bookingUrl).toBe(tickets);
+  it("paid entry supports both in-app ticketing (price only) and external ticket links", () => {
+    const inApp = createEvent({ ...props, isPaid: true, priceMinor: 15000n }, now);
+    expect(inApp.isPaid).toBe(true);
+    expect(inApp.priceMinor).toBe(15000n);
+    expect(inApp.bookingUrl).toBeNull();
+
+    const external = createEvent({ ...props, isPaid: true, bookingUrl: tickets }, now);
+    expect(external.isPaid).toBe(true);
+    expect(external.priceMinor).toBeNull();
+    expect(external.bookingUrl).toBe(tickets);
     expect(createEvent({ ...props, isPaid: true, priceMinor: 5000n, bookingUrl: tickets }, now).priceMinor).toBe(5000n);
   });
 
-  it("rejects paid entry without a ticket link, or with a zero price", () => {
-    expect(() => createEvent({ ...props, isPaid: true }, now)).toThrow(/ticket link/);
+  it("rejects paid entry with neither a price nor a ticket link, or with a zero price", () => {
+    expect(() => createEvent({ ...props, isPaid: true }, now)).toThrow(/ticket price|ticket link/);
+    expect(() => createEvent({ ...props, isPaid: true, priceMinor: 0n }, now)).toThrow(/price/);
     expect(() => createEvent({ ...props, isPaid: true, priceMinor: 0n, bookingUrl: tickets }, now)).toThrow(/price/);
   });
 
@@ -130,10 +136,11 @@ describe("free and paid entry", () => {
     expect(updated.bookingUrl).toBeNull();
   });
 
-  it("an older paid event without a link can still get unrelated edits, but not a paid update", () => {
-    const legacy: Event = { ...base, isPaid: true, priceMinor: 5000n, bookingUrl: null };
-    expect(applyEventUpdate(legacy, { title: "New title" }).title).toBe("New title");
-    expect(() => applyEventUpdate(legacy, { isPaid: true })).toThrow(/ticket link/);
-    expect(applyEventUpdate(legacy, { isPaid: true, bookingUrl: tickets }).bookingUrl).toBe(tickets);
+  it("updating a paid event allows in-app pricing without a link, while rejecting paid with neither", () => {
+    const inAppPaid: Event = { ...base, isPaid: true, priceMinor: 5000n, bookingUrl: null };
+    expect(applyEventUpdate(inAppPaid, { title: "New title" }).title).toBe("New title");
+    expect(applyEventUpdate(inAppPaid, { isPaid: true, priceMinor: 10000n }).priceMinor).toBe(10000n);
+    expect(() => applyEventUpdate(inAppPaid, { isPaid: true, priceMinor: null, bookingUrl: null })).toThrow(/ticket price|ticket link/);
+    expect(applyEventUpdate(inAppPaid, { isPaid: true, bookingUrl: tickets }).bookingUrl).toBe(tickets);
   });
 });
