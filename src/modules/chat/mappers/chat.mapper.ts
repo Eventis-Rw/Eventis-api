@@ -5,6 +5,7 @@ import type {
   ConversationListItem,
   ConversationRecord,
   InvitationRecord,
+  ListRecord,
   MessageRecord,
   ParticipantRecord,
   PollRecord,
@@ -60,6 +61,33 @@ export interface PollResponse {
   totalVotes: number;
 }
 
+export interface ListEntryResponse {
+  id: string;
+  userId: string | null;
+  name: string;
+  avatarUrl: string | null;
+  amount: number | null;
+  status: string;
+  note: string | null;
+  updatedAt: string;
+}
+
+export interface ListResponse {
+  id: string;
+  title: string;
+  currency: string;
+  targetAmount: number | null;
+  createdById: string;
+  createdAt: string;
+  updatedAt: string;
+  totalCollected: number;
+  totalPledged: number;
+  remainingBalance: number;
+  paidCount: number;
+  pendingCount: number;
+  entries: ListEntryResponse[];
+}
+
 export interface MessageResponse {
   storyReply: MessageRecord["storyReply"] | null;
   reactions: Array<{ userId: string; emoji: string }>;
@@ -78,6 +106,7 @@ export interface MessageResponse {
   attachments: AttachmentResponse[];
   receipts: ReceiptResponse[];
   poll: PollResponse | null;
+  list: ListResponse | null;
 }
 
 export interface ConversationResponse {
@@ -169,7 +198,69 @@ export function toPollResponse(poll: PollRecord): PollResponse {
   };
 }
 
-export function toMessageResponse(row: MessageRecord): MessageResponse {
+function resolveProfileName(
+  profile: ChatPublicProfile | undefined,
+  fallback: string,
+): string {
+  return (
+    profile?.displayName ||
+    [profile?.firstName, profile?.lastName].filter(Boolean).join(" ") ||
+    fallback
+  );
+}
+
+export function toListResponse(
+  list: ListRecord,
+  profiles: Map<string, ChatPublicProfile> = new Map(),
+): ListResponse {
+  const paid = list.entries.filter((entry) => entry.status === "PAID");
+  const pending = list.entries.filter((entry) => entry.status === "PENDING");
+  const ordered = [...paid, ...pending];
+  const totalCollected = paid.reduce(
+    (sum, entry) => sum + (entry.amount ?? 0),
+    0,
+  );
+  const totalPledged = ordered.reduce(
+    (sum, entry) => sum + (entry.amount ?? 0),
+    0,
+  );
+  const remainingBalance =
+    list.targetAmount !== null && list.targetAmount > 0
+      ? Math.max(0, list.targetAmount - totalCollected)
+      : Math.max(0, totalPledged - totalCollected);
+  return {
+    id: list.id,
+    title: list.title,
+    currency: list.currency,
+    targetAmount: list.targetAmount,
+    createdById: list.createdById,
+    createdAt: list.createdAt.toISOString(),
+    updatedAt: list.updatedAt.toISOString(),
+    totalCollected,
+    totalPledged,
+    remainingBalance,
+    paidCount: paid.length,
+    pendingCount: pending.length,
+    entries: ordered.map((entry) => {
+      const profile = entry.userId ? profiles.get(entry.userId) : undefined;
+      return {
+        id: entry.id,
+        userId: entry.userId,
+        name: resolveProfileName(profile, entry.displayName),
+        avatarUrl: profile?.avatarUrl ?? null,
+        amount: entry.amount,
+        status: entry.status,
+        note: entry.note,
+        updatedAt: entry.updatedAt.toISOString(),
+      };
+    }),
+  };
+}
+
+export function toMessageResponse(
+  row: MessageRecord,
+  profiles: Map<string, ChatPublicProfile> = new Map(),
+): MessageResponse {
   const deleted = row.deletedAt !== null;
   return {
     id: row.id,
@@ -194,6 +285,7 @@ export function toMessageResponse(row: MessageRecord): MessageResponse {
       readAt: receipt.readAt?.toISOString() ?? null,
     })),
     poll: !deleted && row.poll ? toPollResponse(row.poll) : null,
+    list: !deleted && row.list ? toListResponse(row.list, profiles) : null,
   };
 }
 

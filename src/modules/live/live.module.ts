@@ -22,7 +22,7 @@ import { PlatformModule } from "../platform/index.js";
 
 import { HostAccessModule } from "./host-access/index.js";
 import { LiveCoinsModule } from "./live-coins/index.js";
-import { LiveService } from "./live.service.js";
+import { GROUP_CALL_ROOM_RE, LiveService } from "./live.service.js";
 const startSchema = z.object({
   title: z.string().trim().min(1).max(80),
   mode: z.enum(["video", "voice"]),
@@ -52,7 +52,13 @@ export class LiveController {
     @Body(
       zodPipe(
         z.object({
-          roomName: z.string().regex(/^eventis-live-[0-9a-f-]{36}$/),
+          roomName: z
+            .string()
+            .regex(
+              new RegExp(
+                `^(eventis-live-[0-9a-f-]{36}|${GROUP_CALL_ROOM_RE.source})$`,
+              ),
+            ),
         }),
       ),
     )

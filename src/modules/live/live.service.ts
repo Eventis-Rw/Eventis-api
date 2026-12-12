@@ -18,7 +18,22 @@ import { LiveHostAccessService } from "./host-access/index.js";
  */
 const LIVE_KEEPALIVE_MS = 120_000;
 
-type Room = { name: string; metadata?: string; numParticipants?: number };
+/**
+ * LiveKit's Twirp JSON responses use snake_case field names (confirmed against
+ * the live API — e.g. `num_participants`, not `numParticipants`), unlike the
+ * typical protobuf JSON camelCase convention. Reading the camelCase name here
+ * silently returns undefined, which is why the live directory previously
+ * never showed anyone as live no matter how many real participants a room had.
+ */
+/**
+ * Ad-hoc group/multi-party call rooms the mobile client creates for chat
+ * calls (voice or video), as opposed to a public Live broadcast listing.
+ * These have no entry in the LiveRooms directory — the room name itself,
+ * shared only inside the originating conversation, is the join secret.
+ */
+export const GROUP_CALL_ROOM_RE = /^ev1-[va]-[a-z0-9]{12,40}$/;
+
+type Room = { name: string; metadata?: string; num_participants?: number };
 type Listing = {
   id: string;
   host: { id: string; name: string; avatar?: string };
@@ -103,7 +118,7 @@ export class LiveService {
         return null;
       return {
         ...value,
-        viewers: Math.max(0, (room.numParticipants ?? 0) - 1),
+        viewers: Math.max(0, (room.num_participants ?? 0) - 1),
       };
     } catch {
       return null;
@@ -125,7 +140,7 @@ export class LiveService {
     const all = (result.rooms ?? [])
       .map((r) => ({
         listing: this.listing(r),
-        participants: r.numParticipants ?? 0,
+        participants: r.num_participants ?? 0,
       }))
       .filter((r) => r.listing);
     return {
@@ -228,6 +243,26 @@ export class LiveService {
   }
   async token(id: string, userId: string) {
     const user = await this.actor(userId);
+    if (GROUP_CALL_ROOM_RE.test(id)) {
+      // Every participant in a group/multi-party chat call is a symmetric
+      // peer (unlike a Live broadcast's host/viewer split), so everyone can
+      // publish. Knowing the room name is the authorization boundary: it is
+      // only ever shared inside the conversation that started the call.
+      return {
+        serverUrl: this.env.LIVEKIT_URL,
+        participantToken: await this.signed(
+          {
+            roomJoin: true,
+            room: id,
+            canSubscribe: true,
+            canPublish: true,
+            canPublishData: true,
+          },
+          `caller-${userId}`,
+          user.displayName || user.firstName || "Guest",
+        ),
+      };
+    }
     const listing = await this.room(id);
     if (listing.blocked?.includes(userId)) throw AppError.forbidden();
     const host = listing.host.id === userId;
@@ -278,12 +313,12 @@ export class LiveService {
       const people = await this.call<{
         participants?: {
           identity: string;
-          permission?: { canPublish?: boolean };
+          permission?: { can_publish?: boolean };
         }[];
       }>("ListParticipants", { room: id }, id);
       if (
         (people.participants ?? []).filter(
-          (p) => p.identity.startsWith("viewer-") && p.permission?.canPublish,
+          (p) => p.identity.startsWith("viewer-") && p.permission?.can_publish,
         ).length >= 4
       )
         throw AppError.forbidden("The guest stage is full.");

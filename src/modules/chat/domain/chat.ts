@@ -15,7 +15,8 @@ export type ParticipantStatus =
 export const GROUP_MEMBER_LIMIT = 1000;
 export type ReportCategory =
   "SPAM" | "HARASSMENT" | "IMPERSONATION" | "INAPPROPRIATE_CONTENT" | "OTHER";
-export type MessageType = "TEXT" | "IMAGE" | "FILE" | "VOICE" | "POLL";
+export type MessageType = "TEXT" | "IMAGE" | "FILE" | "VOICE" | "POLL" | "LIST";
+export type ListEntryStatus = "PAID" | "PENDING";
 export type ReceiptStatus = "SENT" | "DELIVERED" | "READ";
 export type InvitationStatus = "PENDING" | "ACCEPTED" | "EXPIRED" | "CANCELLED";
 export type CallType = "VOICE" | "VIDEO";
@@ -186,6 +187,31 @@ export interface PollRecord {
   options: PollOptionRecord[];
 }
 
+export interface ListEntryRecord {
+  id: string;
+  listId: string;
+  userId: string | null;
+  displayName: string;
+  amount: number | null;
+  status: ListEntryStatus;
+  note: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ListRecord {
+  id: string;
+  messageId: string;
+  conversationId: string;
+  createdById: string;
+  title: string;
+  currency: string;
+  targetAmount: number | null;
+  createdAt: Date;
+  updatedAt: Date;
+  entries: ListEntryRecord[];
+}
+
 export const MESSAGE_REACTIONS = ["❤️", "👍", "😂", "😮", "😢", "🙏"] as const;
 
 export interface StoryReplySnapshot {
@@ -214,6 +240,7 @@ export interface MessageRecord {
   attachments: AttachmentRecord[];
   receipts: ReceiptRecord[];
   poll: PollRecord | null;
+  list: ListRecord | null;
 }
 
 export interface ConversationRecord {
