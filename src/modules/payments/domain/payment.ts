@@ -2,7 +2,8 @@ export type PaymentPurposeCode =
   | "FINDLOVE"
   | "ORGANISER_PLAN"
   | "PROMOTION"
-  | "EVENT_INSTALLMENT";
+  | "EVENT_INSTALLMENT"
+  | "EVENT_TICKET";
 export type FindLoveAccountType = "PRIVATE" | "PUBLIC";
 export type InstallmentInterval = "WEEKLY" | "MONTHLY" | "YEARLY";
 export type PaymentMethod = "MTN_MOMO" | "AIRTEL_MONEY";
