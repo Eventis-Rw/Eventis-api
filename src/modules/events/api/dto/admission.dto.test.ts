@@ -7,17 +7,24 @@ const event = { title: "Kigali Jazz Night", location: "KG 9 Ave", start_date: "2
 const tickets = "https://tickets.example.rw/jazz";
 
 describe("event admission request rules", () => {
-  it("accepts free entry and paid entry with a link and an optional price", () => {
+  it("accepts free entry, paid in-app entry with a price, and paid external entry with a link", () => {
     expect(createEventDto.safeParse({ ...event }).success).toBe(true);
+    // Paid in-app Eventis ticketing (no external booking_url needed)
+    const inApp = createEventDto.parse({ ...event, is_paid: true, price_minor: "15000" });
+    expect(inApp.is_paid).toBe(true);
+    expect(inApp.price_minor).toBe(15000n);
+    expect(inApp.booking_url).toBeUndefined();
+    // Paid external platform ticketing
     expect(createEventDto.safeParse({ ...event, is_paid: "true", booking_url: tickets }).success).toBe(true);
     expect(createEventDto.safeParse({ ...event, is_paid: "true", booking_url: tickets, price_minor: "" }).success).toBe(true);
     const priced = createEventDto.parse({ ...event, is_paid: true, booking_url: tickets, price_minor: "5000" });
     expect(priced.price_minor).toBe(5000n);
   });
 
-  it("requires a ticket link for paid entry and a positive price when one is given", () => {
+  it("rejects paid entry with neither a positive price nor a ticket link, or with a zero price", () => {
     expect(createEventDto.safeParse({ ...event, is_paid: true }).success).toBe(false);
     expect(createEventDto.safeParse({ ...event, is_paid: true, booking_url: "" }).success).toBe(false);
+    expect(createEventDto.safeParse({ ...event, is_paid: true, price_minor: "0" }).success).toBe(false);
     expect(createEventDto.safeParse({ ...event, is_paid: true, booking_url: tickets, price_minor: "0" }).success).toBe(false);
   });
 

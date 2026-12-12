@@ -146,21 +146,22 @@ function assertValidEndDate(startDate: Date, endDate: Date | null): void {
 }
 
 /**
- * Free entry has no price or ticket link. Paid entry is sold on an external ticket
- * platform: the link is required and the price is optional (shown when provided).
+ * Free entry has no price or ticket link. Paid entry supports either Eventis
+ * in-app ticketing (`priceMinor > 0`, no external link required) or an external
+ * ticket platform (`bookingUrl`, optional display price).
  */
 function assertValidAdmission(
   isPaid: boolean,
   priceMinor: bigint | null,
   bookingUrl: string | null,
-  requireTicketUrl: boolean,
+  requirePaidDetails: boolean,
 ): void {
   if (!isPaid) return;
   if (priceMinor !== null && priceMinor <= 0n) {
     throw new Error("Ticket price must be greater than 0");
   }
-  if (requireTicketUrl && !bookingUrl) {
-    throw new Error("Paid events need an external ticket link");
+  if (requirePaidDetails && !bookingUrl && (priceMinor === null || priceMinor <= 0n)) {
+    throw new Error("Paid events need either a ticket price or an external ticket link");
   }
 }
 

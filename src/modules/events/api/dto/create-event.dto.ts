@@ -135,11 +135,19 @@ export const createEventDto = z
     tags: tagsSchema.optional().default([]),
     organisation_id: nullableUuid,
   })
-  // Paid entry is sold on an external platform: the link is required, the price is optional.
-  .refine((value) => !value.is_paid || Boolean(value.booking_url), {
-    message: "booking_url is required for paid events",
-    path: ["booking_url"],
-  })
+  // Paid entry supports either Eventis in-app ticketing (price_minor > 0)
+  // or an external ticket platform link (booking_url).
+  .refine(
+    (value) =>
+      !value.is_paid ||
+      Boolean(value.booking_url) ||
+      (value.price_minor != null && value.price_minor > 0n),
+    {
+      message:
+        "Paid events require either a positive price_minor (in-app ticketing) or a booking_url (external ticketing)",
+      path: ["price_minor"],
+    },
+  )
   .refine((value) => !value.is_paid || value.price_minor == null || value.price_minor > 0n, {
     message: "price_minor must be greater than 0 when provided",
     path: ["price_minor"],
