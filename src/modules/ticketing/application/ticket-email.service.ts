@@ -5,6 +5,7 @@ import {
   renderBadge,
   renderEmailLayout,
 } from "../../../infrastructure/email/email-layout.js";
+import type { SendEmailInput } from "../../../infrastructure/email/email-provider.js";
 import { EmailService } from "../../../infrastructure/email/email.service.js";
 import type {
   EventMaterialChange,
@@ -18,6 +19,23 @@ export class TicketEmailService {
   private readonly logger = new Logger(TicketEmailService.name);
 
   constructor(private readonly email: EmailService) {}
+
+  /**
+   * Sends ticketing emails immediately via the configured provider (Brevo in
+   * production) without depending on a separate BullMQ worker process, matching
+   * manual-payments & auth emails. Never throws so email glitches never roll
+   * back a booking or payment confirmation.
+   */
+  private async deliver(input: SendEmailInput, context: Record<string, unknown>): Promise<void> {
+    try {
+      await this.email.sendWithRetry(input, { attempts: 2, delayMs: 500 });
+    } catch (err) {
+      this.logger.error(
+        { err, to: input.to, subject: input.subject, ...context },
+        "Failed to send ticketing email",
+      );
+    }
+  }
 
   async sendOrderConfirmation(input: {
     order: TicketOrder;
@@ -89,26 +107,19 @@ export class TicketEmailService {
       ),
     ];
 
-    try {
-      await this.email.sendBestEffort(
-        {
-          to,
+    await this.deliver(
+      {
+        to,
+        subject,
+        html: renderEmailLayout({
           subject,
-          html: renderEmailLayout({
-            subject,
-            preheader: `Your Eventis pass for ${input.event.title} (${input.order.orderCode})`,
-            cardInnerHtml,
-          }),
-          text: textLines.join("\n"),
-        },
-        `ticket-confirmed:${input.order.id}`,
-      );
-    } catch (err) {
-      this.logger.warn(
-        { err, orderId: input.order.id },
-        "Failed to enqueue ticket confirmation email",
-      );
-    }
+          preheader: `Your Eventis pass for ${input.event.title} (${input.order.orderCode})`,
+          cardInnerHtml,
+        }),
+        text: textLines.join("\n"),
+      },
+      { orderId: input.order.id, kind: "ticket-confirmed" },
+    );
   }
 
   async sendPassCancelled(input: {
@@ -129,26 +140,19 @@ export class TicketEmailService {
       </td></tr>
     `;
 
-    try {
-      await this.email.sendBestEffort(
-        {
-          to,
+    await this.deliver(
+      {
+        to,
+        subject,
+        html: renderEmailLayout({
           subject,
-          html: renderEmailLayout({
-            subject,
-            preheader: `Ticket ${input.pass.ticketCode} for ${input.event.title} was cancelled`,
-            cardInnerHtml,
-          }),
-          text: `Your Eventis pass ${input.pass.ticketCode} for ${input.event.title} (${input.pass.attendeeName}) has been cancelled.`,
-        },
-        `ticket-cancelled:${input.pass.id}`,
-      );
-    } catch (err) {
-      this.logger.warn(
-        { err, passId: input.pass.id },
-        "Failed to enqueue ticket cancellation email",
-      );
-    }
+          preheader: `Ticket ${input.pass.ticketCode} for ${input.event.title} was cancelled`,
+          cardInnerHtml,
+        }),
+        text: `Your Eventis pass ${input.pass.ticketCode} for ${input.event.title} (${input.pass.attendeeName}) has been cancelled.`,
+      },
+      { passId: input.pass.id, kind: "ticket-cancelled" },
+    );
   }
 
   async sendEventUpdatedNotice(input: {
@@ -239,25 +243,18 @@ export class TicketEmailService {
       `Current Venue: ${input.updatedLocation}`,
     ];
 
-    try {
-      await this.email.sendBestEffort(
-        {
-          to,
+    await this.deliver(
+      {
+        to,
+        subject,
+        html: renderEmailLayout({
           subject,
-          html: renderEmailLayout({
-            subject,
-            preheader: `${headline} — review the updated details for ${input.orderCode}`,
-            cardInnerHtml,
-          }),
-          text: textLines.join("\n"),
-        },
-        `event-updated:${input.eventId}:${input.revisionKey}:${to.toLowerCase()}`,
-      );
-    } catch (err) {
-      this.logger.warn(
-        { err, eventId: input.eventId, to },
-        "Failed to enqueue event updated notice email",
-      );
-    }
+          preheader: `${headline} — review the updated details for ${input.orderCode}`,
+          cardInnerHtml,
+        }),
+        text: textLines.join("\n"),
+      },
+      { eventId: input.eventId, kind: "event-updated" },
+    );
   }
 }

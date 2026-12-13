@@ -111,30 +111,36 @@ const paymentMethodSchema = z
     return "MTN_MOMO";
   });
 
+const emptyToUndefined = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    schema.optional(),
+  );
+
 export const checkoutBookingDto = z
   .object({
     event_id: z.string().uuid().optional(),
     eventId: z.string().uuid().optional(),
-    tier_id: z.string().trim().min(1).max(80).optional(),
-    tierId: z.string().trim().min(1).max(80).optional(),
-    table_id: z.string().trim().min(1).max(80).optional(),
-    tableId: z.string().trim().min(1).max(80).optional(),
-    hold_id: z.string().uuid().optional(),
-    holdId: z.string().uuid().optional(),
+    tier_id: emptyToUndefined(z.string().trim().min(1).max(80)),
+    tierId: emptyToUndefined(z.string().trim().min(1).max(80)),
+    table_id: emptyToUndefined(z.string().trim().min(1).max(80)),
+    tableId: emptyToUndefined(z.string().trim().min(1).max(80)),
+    hold_id: emptyToUndefined(z.string().uuid()),
+    holdId: emptyToUndefined(z.string().uuid()),
     quantity: z.number().int().min(1).max(MAX_ORDER_QUANTITY).default(1),
-    attendee_name: z.string().trim().min(1).max(120).optional(),
-    attendeeName: z.string().trim().min(1).max(120).optional(),
+    attendee_name: emptyToUndefined(z.string().trim().min(1).max(120)),
+    attendeeName: emptyToUndefined(z.string().trim().min(1).max(120)),
     guest_names: z.array(z.string().trim().min(1).max(120)).max(MAX_ORDER_QUANTITY).optional(),
     guestNames: z.array(z.string().trim().min(1).max(120)).max(MAX_ORDER_QUANTITY).optional(),
-    delivery_email: z.string().trim().email().max(255).optional(),
-    deliveryEmail: z.string().trim().email().max(255).optional(),
-    attendee_email: z.string().trim().email().max(255).optional(),
-    attendeeEmail: z.string().trim().email().max(255).optional(),
-    attendee_phone: z.string().trim().min(9).max(30).optional(),
-    attendeePhone: z.string().trim().min(9).max(30).optional(),
-    phone_number: z.string().trim().min(9).max(30).optional(),
-    payment_method: paymentMethodSchema.optional(),
-    paymentMethod: paymentMethodSchema.optional(),
+    delivery_email: emptyToUndefined(z.string().trim().email().max(255)),
+    deliveryEmail: emptyToUndefined(z.string().trim().email().max(255)),
+    attendee_email: emptyToUndefined(z.string().trim().email().max(255)),
+    attendeeEmail: emptyToUndefined(z.string().trim().email().max(255)),
+    attendee_phone: emptyToUndefined(z.string().trim().min(9).max(30)),
+    attendeePhone: emptyToUndefined(z.string().trim().min(9).max(30)),
+    phone_number: emptyToUndefined(z.string().trim().min(9).max(30)),
+    payment_method: emptyToUndefined(paymentMethodSchema),
+    paymentMethod: emptyToUndefined(paymentMethodSchema),
   })
   .transform((body) => ({
     eventId: body.event_id ?? body.eventId ?? "",
