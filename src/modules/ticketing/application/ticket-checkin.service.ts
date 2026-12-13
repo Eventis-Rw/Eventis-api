@@ -6,7 +6,10 @@ import { AppError } from "../../../common/errors/app-error.js";
 import { ENV, type Env } from "../../../config/env.js";
 import { parseCheckInInput } from "../domain/qr-signer.js";
 import type { EventGuestSummary, TicketPass } from "../domain/ticketing.js";
-import { TicketingRepository } from "../infrastructure/ticketing.repository.js";
+import {
+  TicketingRepository,
+  type UserEventAttendanceStats,
+} from "../infrastructure/ticketing.repository.js";
 
 import { assertEventManager, type TicketingActor } from "./event-access.helper.js";
 
@@ -43,6 +46,10 @@ export class TicketCheckInService {
       keyVersion: this.env.TICKET_SIGNING_KEY_VERSION,
       publicKeySpkiBase64: this.env.TICKET_SIGNING_PUBLIC_KEY,
     };
+  }
+
+  async getUserAttendanceStats(userId: string): Promise<UserEventAttendanceStats> {
+    return this.repo.getUserAttendanceStats(userId);
   }
 
   async listEventGuests(

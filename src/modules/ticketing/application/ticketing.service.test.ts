@@ -570,6 +570,25 @@ class InMemoryTicketingRepo {
     this.notificationKeys.add(key);
     return this.pushTokens.get(input.userId) ?? [];
   }
+  async getUserAttendanceStats(userId: string) {
+    const attended = new Set<string>();
+    const checkedIn = new Set<string>();
+    for (const pass of this.passes.values()) {
+      if (pass.userId !== userId || pass.status === "CANCELLED") continue;
+      attended.add(pass.eventId);
+      if (pass.status === "CHECKED_IN") checkedIn.add(pass.eventId);
+    }
+    let hosted = 0;
+    for (const ev of this.events.values()) {
+      if (ev.posterId === userId && ev.status === "published") hosted += 1;
+    }
+    return {
+      userId,
+      attendedEventsCount: attended.size,
+      checkedInEventsCount: checkedIn.size,
+      hostedEventsCount: hosted,
+    };
+  }
   async cancelPassAtomic(input: {
     passId: string;
     actorUserId: string;
@@ -1254,5 +1273,33 @@ describe("2D/3D ticketing application services", () => {
     ]);
     expect(sentPushes).toHaveLength(1);
     expect(sentPushes[0]?.title).toContain("Event paused");
+  });
+
+  it("computes user attended, checked-in, and hosted event counts for profile cards", async () => {
+    const { checkoutService, checkInService } = setup();
+
+    const rsvp = await checkoutService.checkout({
+      userId: BUYER_1,
+      eventId: FREE_EVENT_ID,
+      quantity: 1,
+      attendeeName: "Pacific Uwitonze",
+      deliveryEmail: "pacific@eventis.rw",
+    });
+
+    const beforeCheckIn = await checkInService.getUserAttendanceStats(BUYER_1);
+    expect(beforeCheckIn).toEqual({
+      userId: BUYER_1,
+      attendedEventsCount: 1,
+      checkedInEventsCount: 0,
+      hostedEventsCount: 0,
+    });
+
+    await checkInService.checkInByPassId({ userId: HOST_ID }, rsvp.passes[0]!.id);
+    const afterCheckIn = await checkInService.getUserAttendanceStats(BUYER_1);
+    expect(afterCheckIn.attendedEventsCount).toBe(1);
+    expect(afterCheckIn.checkedInEventsCount).toBe(1);
+
+    const hostStats = await checkInService.getUserAttendanceStats(HOST_ID);
+    expect(hostStats.hostedEventsCount).toBe(2);
   });
 });

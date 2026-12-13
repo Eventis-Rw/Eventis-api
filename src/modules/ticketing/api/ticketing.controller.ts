@@ -88,6 +88,22 @@ export class TicketingController {
     };
   }
 
+  /** Returns attended/checked-in/hosted event counts for a user's profile card. */
+  @Get("ticketing/users/:userId/stats")
+  async getUserAttendanceStats(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param("userId") userId: string,
+  ) {
+    requireUser(user);
+    const stats = await this.checkInService.getUserAttendanceStats(userId);
+    return {
+      user_id: stats.userId,
+      attended_events_count: stats.attendedEventsCount,
+      checked_in_events_count: stats.checkedInEventsCount,
+      hosted_events_count: stats.hostedEventsCount,
+    };
+  }
+
   // ---------- Event Ticketing Config & Tiers ----------
 
   @OptionalAuth()

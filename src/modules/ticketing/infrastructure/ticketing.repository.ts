@@ -142,6 +142,13 @@ export interface EventTicketHolderContact {
   readonly orderCode: string;
 }
 
+export interface UserEventAttendanceStats {
+  readonly userId: string;
+  readonly attendedEventsCount: number;
+  readonly checkedInEventsCount: number;
+  readonly hostedEventsCount: number;
+}
+
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -1437,6 +1444,54 @@ export class TicketingRepository {
       select: { token: true },
     });
     return tokens.map((t) => t.token);
+  }
+
+  async getUserAttendanceStats(userId: string): Promise<UserEventAttendanceStats> {
+    if (!isUuid(userId)) {
+      return {
+        userId,
+        attendedEventsCount: 0,
+        checkedInEventsCount: 0,
+        hostedEventsCount: 0,
+      };
+    }
+
+    const [passes, registrations, hostedEventsCount] = await Promise.all([
+      this.prisma.ticketPass.findMany({
+        where: {
+          userId,
+          status: { in: ["ISSUED", "CHECKED_IN"] },
+        },
+        select: { eventId: true, status: true },
+      }),
+      this.prisma.eventRegistration.findMany({
+        where: { userId },
+        select: { eventId: true },
+      }),
+      this.prisma.event.count({
+        where: { posterId: userId, status: "published" },
+      }),
+    ]);
+
+    const attendedEventIds = new Set<string>();
+    const checkedInEventIds = new Set<string>();
+
+    for (const pass of passes) {
+      attendedEventIds.add(pass.eventId);
+      if (pass.status === "CHECKED_IN") {
+        checkedInEventIds.add(pass.eventId);
+      }
+    }
+    for (const reg of registrations) {
+      attendedEventIds.add(reg.eventId);
+    }
+
+    return {
+      userId,
+      attendedEventsCount: attendedEventIds.size,
+      checkedInEventsCount: checkedInEventIds.size,
+      hostedEventsCount,
+    };
   }
 
   async cancelPassAtomic(input: {
