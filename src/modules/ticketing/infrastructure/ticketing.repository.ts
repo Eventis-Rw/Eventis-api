@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 
-import { ERROR_CODES } from "@eventis/contracts";
 import { Injectable } from "@nestjs/common";
 import {
   Prisma,
@@ -13,6 +12,8 @@ import {
   type VenueLayout as PrismaVenueLayout,
   type VenueLayoutItem as PrismaVenueItem,
 } from "@prisma/client";
+
+import { ERROR_CODES } from "@eventis/contracts";
 
 import { AppError } from "../../../common/errors/app-error.js";
 import { PrismaService } from "../../../infrastructure/database/prisma.service.js";
@@ -27,10 +28,8 @@ import {
   type EventTicketingConfig,
   type TicketHold,
   type TicketOrder,
-  type TicketOrderStatus,
   type TicketOrderWithPasses,
   type TicketPass,
-  type TicketPassStatus,
   type TicketPassWithEvent,
   type TicketPaymentMethod,
   type TicketingMode,
@@ -229,16 +228,16 @@ export class TicketingRepository {
     ]);
     if (!config && tiers.length === 0) return null;
     if (!config) {
-      const now = new Date();
+      const firstTier = tiers[0]!;
       return {
         id: eventId,
         eventId,
         mode: "IN_APP",
         rsvpEnabled: true,
-        currency: tiers[0]?.currency.trim() ?? "RWF",
+        currency: firstTier.currency.trim(),
         tiers: tiers.map(toTierDomain),
-        createdAt: tiers[0]?.createdAt ?? now,
-        updatedAt: tiers[0]?.updatedAt ?? now,
+        createdAt: firstTier.createdAt,
+        updatedAt: firstTier.updatedAt,
       };
     }
     return toConfigDomain(config, tiers);
@@ -1594,7 +1593,7 @@ function toConfigDomain(
   return {
     id: row.id,
     eventId: row.eventId,
-    mode: row.mode as TicketingMode,
+    mode: row.mode,
     rsvpEnabled: row.rsvpEnabled,
     currency: row.currency.trim(),
     tiers: tiers.map(toTierDomain),
@@ -1634,9 +1633,9 @@ function toVenueItemDomain(row: PrismaVenueItem): VenueLayoutItem {
     width: row.width.toNumber(),
     height: row.height.toNumber(),
     rotation: row.rotation.toNumber(),
-    elevation: (row.elevation === 2 ? 2 : row.elevation === 1 ? 1 : 0) as VenueElevation,
+    elevation: row.elevation === 2 ? 2 : row.elevation === 1 ? 1 : 0,
     bookable: row.bookable,
-    bookMode: row.bookMode as VenueBookMode,
+    bookMode: row.bookMode,
     seats: row.seats,
     soldSeats: row.soldSeats,
     priceMinor: row.priceMinor,
@@ -1645,7 +1644,7 @@ function toVenueItemDomain(row: PrismaVenueItem): VenueLayoutItem {
     perk: row.perk,
     meta:
       typeof row.meta === "object" && row.meta !== null && !Array.isArray(row.meta)
-        ? (row.meta as Record<string, unknown>)
+        ? row.meta
         : {},
   };
 }
@@ -1664,7 +1663,7 @@ function toVenueLayoutDomain(
       typeof row.layoutMeta === "object" &&
       row.layoutMeta !== null &&
       !Array.isArray(row.layoutMeta)
-        ? (row.layoutMeta as Record<string, unknown>)
+        ? row.layoutMeta
         : {},
     items: row.items.map(toVenueItemDomain),
     createdAt: row.createdAt,
@@ -1681,16 +1680,16 @@ function toSavedTemplateDomain(row: PrismaSavedTemplate): SavedVenueTemplate {
     )
     .map((item) => ({
       clientKey: typeof item["clientKey"] === "string" ? item["clientKey"] : null,
-      kind: String(item["kind"] ?? "round_table") as VenueItemKind,
-      label: String(item["label"] ?? "Table"),
+      kind: (typeof item["kind"] === "string" ? item["kind"] : "round_table") as VenueItemKind,
+      label: typeof item["label"] === "string" ? item["label"] : "Table",
       x: typeof item["x"] === "number" ? item["x"] : 50,
       y: typeof item["y"] === "number" ? item["y"] : 50,
       width: typeof item["width"] === "number" ? item["width"] : 14,
       height: typeof item["height"] === "number" ? item["height"] : 14,
       rotation: typeof item["rotation"] === "number" ? item["rotation"] : 0,
-      elevation: (item["elevation"] === 2 ? 2 : item["elevation"] === 1 ? 1 : 0) as VenueElevation,
+      elevation: item["elevation"] === 2 ? 2 : item["elevation"] === 1 ? 1 : 0,
       bookable: Boolean(item["bookable"]),
-      bookMode: (item["bookMode"] === "SEAT" ? "SEAT" : "TABLE") as VenueBookMode,
+      bookMode: item["bookMode"] === "SEAT" ? "SEAT" : "TABLE",
       seats: typeof item["seats"] === "number" ? item["seats"] : 0,
       priceMinor:
         typeof item["priceMinor"] === "string" && /^\d+$/.test(item["priceMinor"])
@@ -1702,7 +1701,7 @@ function toSavedTemplateDomain(row: PrismaSavedTemplate): SavedVenueTemplate {
         typeof item["meta"] === "object" &&
         item["meta"] !== null &&
         !Array.isArray(item["meta"])
-          ? (item["meta"] as Record<string, unknown>)
+          ? item["meta"]
           : {},
     }));
 
@@ -1718,7 +1717,7 @@ function toSavedTemplateDomain(row: PrismaSavedTemplate): SavedVenueTemplate {
       typeof row.layoutMeta === "object" &&
       row.layoutMeta !== null &&
       !Array.isArray(row.layoutMeta)
-        ? (row.layoutMeta as Record<string, unknown>)
+        ? row.layoutMeta
         : {},
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -1759,7 +1758,7 @@ function toOrderDomain(row: PrismaOrder): TicketOrder {
     deliveryEmail: row.deliveryEmail,
     attendeePhone: row.attendeePhone,
     guestNames: parseGuestNamesJson(row.guestNames, row.quantity),
-    status: row.status as TicketOrderStatus,
+    status: row.status,
     expiresAt: row.expiresAt,
     paidAt: row.paidAt,
     createdAt: row.createdAt,
@@ -1784,7 +1783,7 @@ function toPassDomain(row: PrismaPass): TicketPass {
     attendeeEmail: row.attendeeEmail,
     unitPriceMinor: row.unitPriceMinor,
     currency: row.currency.trim(),
-    status: row.status as TicketPassStatus,
+    status: row.status,
     checkedInAt: row.checkedInAt,
     checkedInBy: row.checkedInBy,
     clientScanId: row.clientScanId,

@@ -227,4 +227,30 @@ describe("Ed25519 QR signer (ADR 0008)", () => {
       ticketCode: "EVT-ABCD-2345",
     });
   });
+
+  it("supports base64-encoded PEM and raw PEM Ed25519 keys (VPS deployment format)", () => {
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const privPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const pubPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+    const privPemB64 = Buffer.from(privPem, "utf8").toString("base64");
+    const pubPemB64 = Buffer.from(pubPem, "utf8").toString("base64");
+
+    const now = new Date("2026-12-13T18:00:00.000Z");
+    const exp = ticketQrExpiryUnix(new Date("2026-12-15T20:00:00.000Z"));
+    const token = signTicketQr(
+      {
+        t: "11111111-1111-4111-8111-111111111111",
+        e: "22222222-2222-4222-8222-222222222222",
+        c: "EVT-VPS1-2345",
+        x: exp,
+        v: 1,
+      },
+      privPemB64,
+    );
+
+    const verifiedFromB64Pem = verifySignedTicketQr(token, pubPemB64, now);
+    expect(verifiedFromB64Pem.valid).toBe(true);
+    const verifiedFromRawPem = verifySignedTicketQr(token, pubPem, now);
+    expect(verifiedFromRawPem.valid).toBe(true);
+  });
 });

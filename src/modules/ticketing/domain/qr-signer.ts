@@ -48,15 +48,45 @@ export type ParsedCheckInToken =
 
 const SIGNED_PREFIX = "ev1.";
 
+function loadEd25519PrivateKey(rawKey: string) {
+  const trimmed = rawKey.trim();
+  if (trimmed.startsWith("-----BEGIN ")) {
+    return createPrivateKey(trimmed);
+  }
+  const decoded = Buffer.from(trimmed, "base64");
+  const asUtf8 = decoded.toString("utf8").trim();
+  if (asUtf8.startsWith("-----BEGIN ")) {
+    return createPrivateKey(asUtf8);
+  }
+  return createPrivateKey({
+    key: decoded,
+    format: "der",
+    type: "pkcs8",
+  });
+}
+
+function loadEd25519PublicKey(rawKey: string) {
+  const trimmed = rawKey.trim();
+  if (trimmed.startsWith("-----BEGIN ")) {
+    return createPublicKey(trimmed);
+  }
+  const decoded = Buffer.from(trimmed, "base64");
+  const asUtf8 = decoded.toString("utf8").trim();
+  if (asUtf8.startsWith("-----BEGIN ")) {
+    return createPublicKey(asUtf8);
+  }
+  return createPublicKey({
+    key: decoded,
+    format: "der",
+    type: "spki",
+  });
+}
+
 export function signTicketQr(
   payload: SignedTicketQrPayload,
   privateKeyBase64: string,
 ): string {
-  const key = createPrivateKey({
-    key: Buffer.from(privateKeyBase64, "base64"),
-    format: "der",
-    type: "pkcs8",
-  });
+  const key = loadEd25519PrivateKey(privateKeyBase64);
   const encodedPayload = Buffer.from(JSON.stringify(payload), "utf8").toString(
     "base64url",
   );
@@ -88,13 +118,9 @@ export function verifySignedTicketQr(
     return { valid: false, reason: "malformed" };
   }
 
-  let signatureValid = false;
+  let signatureValid: boolean;
   try {
-    const key = createPublicKey({
-      key: Buffer.from(publicKeyBase64, "base64"),
-      format: "der",
-      type: "spki",
-    });
+    const key = loadEd25519PublicKey(publicKeyBase64);
     signatureValid = verify(
       null,
       Buffer.from(encodedPayload, "utf8"),
