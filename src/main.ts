@@ -57,19 +57,30 @@ async function bootstrap(): Promise<void> {
     reply.type("text/html; charset=utf-8").send(swaggerUiHtml()),
   );
 
-  await app.register(import("@fastify/helmet"), {
+  // @nestjs/platform-fastify ships a nested fastify type copy that does not
+  // include @fastify/multipart's module augmentation on the hoisted fastify
+  // package, so cast plugin callbacks to NestFastifyApplication["register"].
+  type FastifyPlugin = Parameters<NestFastifyApplication["register"]>[0];
+  const [{ default: helmet }, { default: cors }, { default: multipart }] =
+    await Promise.all([
+      import("@fastify/helmet"),
+      import("@fastify/cors"),
+      import("@fastify/multipart"),
+    ]);
+
+  await app.register(helmet as unknown as FastifyPlugin, {
     contentSecurityPolicy: false,
   });
   const corsOrigins = (process.env.CORS_ORIGINS ?? "")
     .split(",")
     .map((origin) => origin.trim())
     .filter(Boolean);
-  await app.register(import("@fastify/cors"), {
+  await app.register(cors as unknown as FastifyPlugin, {
     origin: corsOrigins.length > 0 ? corsOrigins : process.env.NODE_ENV !== "production",
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", REQUEST_ID_HEADER],
   });
-  await app.register(import("@fastify/multipart"), {
+  await app.register(multipart as unknown as FastifyPlugin, {
     limits: {
       fileSize: 15 * 1024 * 1024,
       files: 1,
