@@ -31,6 +31,11 @@ export class BrevoEmailProvider implements EmailProvider {
       });
     }
 
+    const timeoutMs =
+      input.attachments && input.attachments.length > 0
+        ? 12_000
+        : BrevoEmailProvider.REQUEST_TIMEOUT_MS;
+
     let response: Response;
     try {
       response = await fetch(BrevoEmailProvider.ENDPOINT, {
@@ -49,8 +54,16 @@ export class BrevoEmailProvider implements EmailProvider {
           subject: input.subject,
           htmlContent: input.html,
           ...(input.text ? { textContent: input.text } : {}),
+          ...(input.attachments && input.attachments.length > 0
+            ? {
+                attachment: input.attachments.map((att) => ({
+                  name: att.name,
+                  content: att.contentBase64,
+                })),
+              }
+            : {}),
         }),
-        signal: AbortSignal.timeout(BrevoEmailProvider.REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (cause) {
       const timedOut = cause instanceof Error && cause.name === "TimeoutError";

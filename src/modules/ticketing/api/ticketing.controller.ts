@@ -9,8 +9,10 @@ import {
   Post,
   Put,
   Query,
+  Res,
   UseGuards,
 } from "@nestjs/common";
+import type { FastifyReply } from "fastify";
 
 import { CurrentUser } from "../../../common/decorators/current-user.decorator.js";
 import { AppError } from "../../../common/errors/app-error.js";
@@ -25,6 +27,7 @@ import { zodPipe } from "../../../common/pipes/zod-validation.pipe.js";
 import { TableHoldService } from "../application/table-hold.service.js";
 import { TicketCheckInService } from "../application/ticket-checkin.service.js";
 import { TicketCheckoutService } from "../application/ticket-checkout.service.js";
+import { TicketPdfService } from "../application/ticket-pdf.service.js";
 import { TicketingConfigService } from "../application/ticketing-config.service.js";
 import { VenueLayoutService } from "../application/venue-layout.service.js";
 import {
@@ -74,6 +77,7 @@ export class TicketingController {
     private readonly tableHoldService: TableHoldService,
     private readonly checkoutService: TicketCheckoutService,
     private readonly checkInService: TicketCheckInService,
+    private readonly ticketPdfService: TicketPdfService,
   ) {}
 
   /** Public Ed25519 signing key for offline door-scanner QR verification (ADR 0008). */
@@ -268,8 +272,23 @@ export class TicketingController {
   async listMyBookings(@CurrentUser() user: AuthenticatedUser | undefined) {
     const me = requireUser(user);
     const passes = await this.checkoutService.listMyPasses(me.userId);
+    const uniqueEvents = new Map<string, string | null>();
+    for (const pass of passes) {
+      if (!uniqueEvents.has(pass.eventId)) {
+        uniqueEvents.set(pass.eventId, pass.eventCoverImage);
+      }
+    }
+    const paletteEntries = await Promise.all(
+      [...uniqueEvents.entries()].map(async ([eventId, coverImage]) => [
+        eventId,
+        await this.ticketPdfService.resolvePaletteForEvent({ eventId, coverImage }),
+      ] as const),
+    );
+    const palettesByEventId = new Map(paletteEntries);
     return {
-      passes: passes.map(toTicketPassWithEventWire),
+      passes: passes.map((pass) =>
+        toTicketPassWithEventWire(pass, palettesByEventId.get(pass.eventId)),
+      ),
     };
   }
 
@@ -293,6 +312,56 @@ export class TicketingController {
     };
   }
 
+  @OptionalAuth()
+  @Get("bookings/orders/:orderId/pdf")
+  async downloadOrderPdf(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param("orderId") orderId: string,
+    @Query("token") token: string | undefined,
+    @Res() reply: FastifyReply,
+  ): Promise<void> {
+    const generated = await this.ticketPdfService.downloadOrderPdf({
+      orderId,
+      actor: user
+        ? { userId: user.userId, role: user.role, roles: user.roles }
+        : undefined,
+      token,
+    });
+    reply
+      .header("Content-Type", "application/pdf")
+      .header(
+        "Content-Disposition",
+        `attachment; filename="${generated.filename}"`,
+      )
+      .header("Cache-Control", "private, max-age=300")
+      .send(generated.pdf);
+  }
+
+  @OptionalAuth()
+  @Get("bookings/:id/pdf")
+  async downloadPassPdf(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param("id") id: string,
+    @Query("token") token: string | undefined,
+    @Res() reply: FastifyReply,
+  ): Promise<void> {
+    const generated = await this.ticketPdfService.downloadPassPdf({
+      passId: id,
+      actor: user
+        ? { userId: user.userId, role: user.role, roles: user.roles }
+        : undefined,
+      token,
+    });
+    reply
+      .header("Content-Type", "application/pdf")
+      .header(
+        "Content-Disposition",
+        `attachment; filename="${generated.filename}"`,
+      )
+      .header("Cache-Control", "private, max-age=300")
+      .send(generated.pdf);
+  }
+
   @Get("bookings/:id")
   async getBooking(
     @CurrentUser() user: AuthenticatedUser | undefined,
@@ -303,8 +372,12 @@ export class TicketingController {
       { userId: me.userId, role: me.role, roles: me.roles },
       id,
     );
+    const palette = await this.ticketPdfService.resolvePaletteForEvent({
+      eventId: pass.eventId,
+      coverImage: pass.eventCoverImage,
+    });
     return {
-      pass: toTicketPassWithEventWire(pass),
+      pass: toTicketPassWithEventWire(pass, palette),
     };
   }
 
