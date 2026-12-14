@@ -4,9 +4,10 @@ import { Prisma } from "@prisma/client";
 
 import { Clock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
-import { EmailService } from "../../../infrastructure/email/email.service.js";
 import type { SendEmailInput } from "../../../infrastructure/email/email-provider.js";
+import { EmailService } from "../../../infrastructure/email/email.service.js";
 import { OrganisationsService } from "../../organisations/index.js";
+import { PaymentModeService } from "../../payment-mode/index.js";
 import {
   type ManualPaymentPlanSnapshot,
   type ManualPaymentPlatform,
@@ -47,16 +48,18 @@ export class ManualPaymentsService {
     private readonly emails: EmailService,
     private readonly clock: Clock,
     private readonly applications: OrganiserApplicationsService,
+    private readonly paymentModes: PaymentModeService,
   ) {}
 
   /**
-   * Sends a notification email immediately (no queue/Redis involved) and
-   * never throws — a flaky email provider must not fail the admin/user
-   * action that triggered it. Retries once before giving up.
+   * Enqueues onto the durable email queue (3 retries + backoff) and never
+   * throws into the admin/user action that triggered it. `jobId` makes a
+   * retried caller action (e.g. a reconciliation resync) a safe no-op
+   * instead of a duplicate email.
    */
-  private async notify(input: SendEmailInput): Promise<void> {
+  private async notify(input: SendEmailInput, jobId: string): Promise<void> {
     try {
-      await this.emails.sendWithRetry(input, { attempts: 2, delayMs: 500 });
+      await this.emails.sendBestEffort(input, jobId);
     } catch (err) {
       this.logger.error({ err, to: input.to, subject: input.subject }, "Failed to send email");
     }
@@ -74,6 +77,17 @@ export class ManualPaymentsService {
       receiptUploadId: string;
     },
   ): Promise<ManualPaymentSubmission> {
+    // A platform is in exactly one mode at a time. Once the admin switches it to
+    // Automatic, a screenshot submission would sit in a review queue nobody is
+    // expected to work, so refuse it and send the member to the automatic checkout.
+    if ((await this.paymentModes.getMode(input.platform)) === "AUTOMATIC") {
+      throw AppError.validation({
+        platform: [
+          "Payments are now automatic. Go back and pay directly with Mobile Money, so you don't need to upload a screenshot.",
+        ],
+      });
+    }
+
     const open = await this.repo.findOpenSubmissionForUser(
       userId,
       input.platform,
@@ -176,6 +190,19 @@ export class ManualPaymentsService {
       receiptUploadId: input.receiptUploadId,
     });
 
+    try {
+      await this.payments.createNotification({
+        userId,
+        category: input.platform === "FINDLOVE" ? "FINDLOVE" : "ORGANIZERS",
+        type: "payment_submitted",
+        title: "Payment submitted",
+        body: `Your payment of ${money(amountMinor, currency)} for ${planSnapshot.name} was submitted and is awaiting review.`,
+        dedupeKey: `payment-submitted:${submission.id}`,
+      });
+    } catch (err) {
+      this.logger.error({ err, userId }, "Failed to create payment submitted notification");
+    }
+
     const user = await this.repo.findUserContact(userId);
     if (user?.email) {
       const email = buildPaymentSubmittedEmail({
@@ -184,7 +211,10 @@ export class ManualPaymentsService {
         amountLabel: money(amountMinor, currency),
         reference: submission.reference,
       });
-      await this.notify({ to: user.email, subject: email.subject, html: email.htmlContent, text: email.textContent });
+      await this.notify(
+        { to: user.email, subject: email.subject, html: email.htmlContent, text: email.textContent },
+        `payment-submitted:${submission.id}`,
+      );
     }
 
     return submission;
@@ -332,6 +362,23 @@ export class ManualPaymentsService {
     });
     if (!changed) return resolved;
 
+    try {
+      const amountLabel = money(resolved.amountMinor, resolved.currency);
+      const body = appInReview
+        ? `Your payment of ${amountLabel} for ${resolved.planSnapshot.name} was confirmed. Your organiser profile activates as soon as your application is approved.`
+        : `Your payment of ${amountLabel} for ${resolved.planSnapshot.name} was confirmed and is now active.`;
+      await this.payments.createNotification({
+        userId: submission.userId,
+        category: submission.platform === "FINDLOVE" ? "FINDLOVE" : "ORGANIZERS",
+        type: "payment_succeeded",
+        title: "Payment successful",
+        body,
+        dedupeKey: `payment-approved:${resolved.id}`,
+      });
+    } catch (err) {
+      this.logger.error({ err, userId: submission.userId }, "Failed to create payment success notification");
+    }
+
     if (submission.user.email) {
       const email = buildPaymentApprovedEmail({
         displayName: submission.user.displayName,
@@ -341,12 +388,18 @@ export class ManualPaymentsService {
         verifiedAtIso: now.toISOString(),
         isOrganiser: submission.platform === "ORGANISER",
       });
-      await this.notify({ to: submission.user.email, subject: email.subject, html: email.htmlContent, text: email.textContent });
+      await this.notify(
+        { to: submission.user.email, subject: email.subject, html: email.htmlContent, text: email.textContent },
+        `payment-approved:${resolved.id}`,
+      );
     }
 
     if (appInReview && submission.user.email) {
       const reviewEmail = buildOrganiserApplicationInReviewEmail();
-      await this.notify({ to: submission.user.email, subject: reviewEmail.subject, html: reviewEmail.htmlContent, text: reviewEmail.textContent });
+      await this.notify(
+        { to: submission.user.email, subject: reviewEmail.subject, html: reviewEmail.htmlContent, text: reviewEmail.textContent },
+        `organiser-application-in-review:${submission.id}`,
+      );
     }
 
     return resolved;
@@ -379,6 +432,19 @@ export class ManualPaymentsService {
     });
     if (!resolved) return submission;
 
+    try {
+      await this.payments.createNotification({
+        userId: submission.userId,
+        category: submission.platform === "FINDLOVE" ? "FINDLOVE" : "ORGANIZERS",
+        type: "payment_failed",
+        title: "Payment rejected",
+        body: `Your payment for ${resolved.planSnapshot.name} was rejected: ${rejectionReason}`,
+        dedupeKey: `payment-rejected:${resolved.id}`,
+      });
+    } catch (err) {
+      this.logger.error({ err, userId: submission.userId }, "Failed to create payment rejected notification");
+    }
+
     if (submission.user.email) {
       const email = buildPaymentRejectedEmail({
         displayName: submission.user.displayName,
@@ -386,7 +452,10 @@ export class ManualPaymentsService {
         reference: resolved.reference,
         rejectionReason,
       });
-      await this.notify({ to: submission.user.email, subject: email.subject, html: email.htmlContent, text: email.textContent });
+      await this.notify(
+        { to: submission.user.email, subject: email.subject, html: email.htmlContent, text: email.textContent },
+        `payment-rejected:${resolved.id}`,
+      );
     }
 
     return resolved;

@@ -16,6 +16,13 @@ import { AuthGuard } from "../../../common/guards/auth.guard.js";
 import { RolesGuard } from "../../../common/guards/roles.guard.js";
 import { zodPipe } from "../../../common/pipes/zod-validation.pipe.js";
 import { ManualPaymentMethodsService } from "../application/manual-payment-methods.service.js";
+import { fromApiPaymentMethod } from "../domain/payment.js";
+import {
+  fromApiMethodPlatform,
+  fromApiPlatform,
+  toManualPaymentMethodResponse,
+} from "../mappers/manual-payment.mapper.js";
+
 import {
   createManualPaymentMethodDto,
   listManualPaymentMethodsDto,
@@ -26,12 +33,7 @@ import {
   type SetManualPaymentMethodActiveDto,
   type UpdateManualPaymentMethodDto,
 } from "./dto/manual-payments.dto.js";
-import {
-  fromApiMethodPlatform,
-  fromApiPlatform,
-  toManualPaymentMethodResponse,
-} from "../mappers/manual-payment.mapper.js";
-import { fromApiPaymentMethod } from "../domain/payment.js";
+
 
 const idParam = z.object({ id: z.uuid() });
 

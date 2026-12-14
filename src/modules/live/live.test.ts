@@ -1,12 +1,13 @@
-import { describe, expect, it, spyOn } from "bun:test";
 import assert from "node:assert/strict";
 
+import { describe, expect, it, spyOn } from "bun:test";
 import { decodeJwt } from "jose";
 
 import { FixedClock } from "../../common/clock.js";
 import type { Env } from "../../config/env.js";
 
 import type { LiveHostAccessService } from "./host-access/index.js";
+import { LiveDirectoryService } from "./live-directory/live-directory.service.js";
 import { LiveService } from "./live.service.js";
 const now = new Date("2026-11-24T10:00:00Z");
 const host = "11111111-1111-4111-8111-111111111111",
@@ -24,14 +25,16 @@ const listing = {
   chatEnabled: true,
 };
 function service(configured = true) {
+  const env = (configured
+    ? {
+        LIVEKIT_URL: "wss://test.livekit.cloud",
+        LIVEKIT_API_KEY: "api-key",
+        LIVEKIT_API_SECRET: "test-secret",
+      }
+    : {}) as Env;
+  const clock = new FixedClock(now);
   return new LiveService(
-    (configured
-      ? {
-          LIVEKIT_URL: "wss://test.livekit.cloud",
-          LIVEKIT_API_KEY: "api-key",
-          LIVEKIT_API_SECRET: "test-secret",
-        }
-      : {}) as Env,
+    env,
     {
       user: {
         findUnique: ({ where }: { where: { id: string } }) =>
@@ -43,8 +46,9 @@ function service(configured = true) {
           }),
       },
     } as never,
-    new FixedClock(now),
+    clock,
     { assertEligible: () => Promise.resolve() } as unknown as LiveHostAccessService,
+    new LiveDirectoryService(env, clock),
   );
 }
 describe("real Live directory and media authorization", () => {
@@ -110,6 +114,33 @@ describe("real Live directory and media authorization", () => {
     );
     try {
       await assert.rejects(service().token(id, viewer), { status: 403 });
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+  it("lets only the host edit a live room's topic, and syncs it into the room's metadata", async () => {
+    const fetch = spyOn(globalThis, "fetch");
+    fetch.mockResolvedValueOnce(
+      Response.json({ rooms: [{ name: id, metadata: JSON.stringify(listing) }] }),
+    );
+    fetch.mockResolvedValueOnce(Response.json({}));
+    try {
+      const result = await service().updateTopic(id, host, "New topic");
+      expect(result).toEqual({ ok: true, title: "New topic" });
+      const call = fetch.mock.calls[1]?.[1] as RequestInit;
+      const sentBody = JSON.parse(call.body as string) as { metadata: string };
+      const sentMetadata = JSON.parse(sentBody.metadata) as { title: string };
+      expect(sentMetadata.title).toBe("New topic");
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+  it("refuses a topic edit from anyone but the host", async () => {
+    const fetch = spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ rooms: [{ name: id, metadata: JSON.stringify(listing) }] }),
+    );
+    try {
+      await assert.rejects(service().updateTopic(id, viewer, "Nope"), { status: 403 });
     } finally {
       fetch.mockRestore();
     }

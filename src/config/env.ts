@@ -61,6 +61,41 @@ const envSchema = z
     PAYMENT_PROVIDER_API_KEY: optionalString,
     PAYMENT_WEBHOOK_SECRET: optionalString,
 
+    /**
+     * Paypack app 1/2 (https://docs.paypack.rw) — Live coins (cash-in purchases AND
+     * cash-out withdrawals share this one application). Required together whenever
+     * LIVE_COINS_PURCHASE_ENABLED=true or LIVE_WITHDRAWALS_ENABLED=true; see
+     * docs/guides/paypack-integration.md. Do not reuse these for subscriptions below —
+     * that is a separate, isolated Paypack application on purpose: disabling/rotating one
+     * integration can never affect the other.
+     */
+    PAYPACK_CLIENT_ID: optionalString,
+    PAYPACK_CLIENT_SECRET: optionalString,
+    PAYPACK_BASE_URL: z.url().default("https://payments.paypack.rw/api"),
+    PAYPACK_WEBHOOK_SECRET: optionalString,
+    /** Sent as X-Webhook-Mode on every Paypack call. Paypack's docs do not state that
+     * "development" avoids moving real money — treat every call as live regardless. */
+    PAYPACK_WEBHOOK_MODE: z.enum(["development", "production"]).default("development"),
+
+    /**
+     * Paypack app 2/2 — automatic Organiser/FindLove subscription payments. A SEPARATE
+     * application/credential set from Live coins above (own client id/secret, own webhook
+     * secret, own webhook URL: POST /v1/payments/webhook/paypack). Required together
+     * whenever SUBSCRIPTION_PAYPACK_ENABLED=true; see docs/guides/paypack-subscriptions.md.
+     * Whether automatic payment is actually offered to a given service (Organiser/FindLove)
+     * is a separate, admin-editable PaymentModeConfig row — this only gates whether the
+     * integration can be switched on at all.
+     */
+    SUBSCRIPTION_PAYPACK_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+    PAYPACK_SUBSCRIPTIONS_CLIENT_ID: optionalString,
+    PAYPACK_SUBSCRIPTIONS_CLIENT_SECRET: optionalString,
+    PAYPACK_SUBSCRIPTIONS_BASE_URL: z.url().default("https://payments.paypack.rw/api"),
+    PAYPACK_SUBSCRIPTIONS_WEBHOOK_SECRET: optionalString,
+    PAYPACK_SUBSCRIPTIONS_WEBHOOK_MODE: z.enum(["development", "production"]).default("development"),
+
     /** `fake` for local/tests; `africas_talking` for real SMS via AT. */
     SMS_PROVIDER: z.enum(["fake", "africas_talking"]).default("fake"),
     AT_USERNAME: optionalString,
@@ -123,6 +158,50 @@ const envSchema = z
 
     /** Hours a user must wait after a rejected go-live request before requesting again. */
     LIVE_HOST_REQUEST_COOLDOWN_HOURS: z.coerce.number().int().min(0).default(24),
+
+    /**
+     * Gates creator cash-out (Paypack cash-out). Off until an admin-approval flow has been
+     * tested; see docs/guides/paypack-integration.md §4.
+     */
+    LIVE_WITHDRAWALS_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+
+    /**
+     * Seed value only for the admin-editable payout-rate setting (see
+     * LiveWithdrawalSettings.payoutRateMinor) — changing this after the settings row
+     * exists has no effect; use the admin dashboard instead (it re-prices every coin
+     * every user currently holds the moment it's saved, so it's deliberately not an
+     * env var anymore).
+     */
+    LIVE_COIN_PAYOUT_RATE_MINOR: z.coerce.number().int().min(0).default(100),
+
+    /**
+     * Seed value only for the admin-editable minimum-withdrawal setting (see
+     * LiveWithdrawalSettings) — changing this after the settings row exists has no
+     * effect; use the admin dashboard instead.
+     */
+    WITHDRAWAL_MIN_MINOR: z.coerce.number().int().min(0).default(5000),
+
+    /**
+     * How old a still-pending coin purchase must be before the automatic
+     * reconciliation sweep (worker.ts) will re-check it against Paypack — kept
+     * longer than the mobile app's own ~2-minute payment-status poll window so the
+     * sweep only picks up purchases that poll genuinely missed (a closed app, a
+     * failed webhook), not ones already being handled.
+     */
+    LIVE_COINS_RECONCILIATION_STALE_AFTER_MINUTES: z.coerce.number().int().min(1).default(5),
+
+    /** How often the automatic reconciliation sweep runs. */
+    LIVE_COINS_RECONCILIATION_INTERVAL_MINUTES: z.coerce.number().int().min(1).default(15),
+
+    /** Same as LIVE_COINS_RECONCILIATION_STALE_AFTER_MINUTES, but for the subscriptions
+     * Paypack app's PaymentIntent sweep (FindLove + Organiser automatic payments). */
+    PAYMENTS_RECONCILIATION_STALE_AFTER_MINUTES: z.coerce.number().int().min(1).default(5),
+
+    /** How often the subscriptions-payments automatic reconciliation sweep runs. */
+    PAYMENTS_RECONCILIATION_INTERVAL_MINUTES: z.coerce.number().int().min(1).default(15),
   })
   .refine(
     (e) => !(e.FINDLOVE_AGE_AUTO_APPROVE && e.NODE_ENV === "production"),
@@ -151,6 +230,55 @@ const envSchema = z
       message:
         "PAYMENT_WEBHOOK_SECRET is required when using a real payment provider",
       path: ["PAYMENT_WEBHOOK_SECRET"],
+    },
+  )
+  .refine(
+    (e) =>
+      !e.LIVE_COINS_PURCHASE_ENABLED ||
+      Boolean(e.PAYPACK_CLIENT_ID && e.PAYPACK_CLIENT_SECRET && e.PAYPACK_WEBHOOK_SECRET),
+    {
+      message:
+        "PAYPACK_CLIENT_ID, PAYPACK_CLIENT_SECRET and PAYPACK_WEBHOOK_SECRET are required when LIVE_COINS_PURCHASE_ENABLED=true",
+      path: ["PAYPACK_CLIENT_ID"],
+    },
+  )
+  .refine(
+    (e) =>
+      !e.LIVE_WITHDRAWALS_ENABLED ||
+      Boolean(e.PAYPACK_CLIENT_ID && e.PAYPACK_CLIENT_SECRET && e.PAYPACK_WEBHOOK_SECRET),
+    {
+      message:
+        "PAYPACK_CLIENT_ID, PAYPACK_CLIENT_SECRET and PAYPACK_WEBHOOK_SECRET are required when LIVE_WITHDRAWALS_ENABLED=true",
+      path: ["PAYPACK_CLIENT_ID"],
+    },
+  )
+  .refine(
+    (e) => e.NODE_ENV !== "production" || e.PAYPACK_WEBHOOK_MODE === "production",
+    {
+      message: 'PAYPACK_WEBHOOK_MODE must be "production" in production',
+      path: ["PAYPACK_WEBHOOK_MODE"],
+    },
+  )
+  .refine(
+    (e) =>
+      !e.SUBSCRIPTION_PAYPACK_ENABLED ||
+      Boolean(
+        e.PAYPACK_SUBSCRIPTIONS_CLIENT_ID &&
+          e.PAYPACK_SUBSCRIPTIONS_CLIENT_SECRET &&
+          e.PAYPACK_SUBSCRIPTIONS_WEBHOOK_SECRET,
+      ),
+    {
+      message:
+        "PAYPACK_SUBSCRIPTIONS_CLIENT_ID, PAYPACK_SUBSCRIPTIONS_CLIENT_SECRET and PAYPACK_SUBSCRIPTIONS_WEBHOOK_SECRET are required when SUBSCRIPTION_PAYPACK_ENABLED=true",
+      path: ["PAYPACK_SUBSCRIPTIONS_CLIENT_ID"],
+    },
+  )
+  .refine(
+    (e) =>
+      e.NODE_ENV !== "production" || e.PAYPACK_SUBSCRIPTIONS_WEBHOOK_MODE === "production",
+    {
+      message: 'PAYPACK_SUBSCRIPTIONS_WEBHOOK_MODE must be "production" in production',
+      path: ["PAYPACK_SUBSCRIPTIONS_WEBHOOK_MODE"],
     },
   )
   .refine(

@@ -25,7 +25,10 @@ export class AccountSubscriptionService {
       this.accountTypes.getFindLoveProfileType(userId),
       this.payments.findActiveSubscription(userId, now),
     ]);
-    return toAccountSubscriptionResponse(accountType, active, now);
+    const lastEnded = active
+      ? null
+      : await this.payments.findLatestEndedSubscription(userId, now);
+    return toAccountSubscriptionResponse(accountType, active, now, lastEnded);
   }
 
   async switchAccountType(

@@ -12,6 +12,7 @@ import type {
   OrganiserPlan,
   OrganiserSubscription,
   PaymentMethod,
+  PaymentStatus,
   Prisma,
   Promotion,
   PromotionPlacement,
@@ -418,6 +419,43 @@ export class OrganisationRepository {
     return this.prisma.organiserPlan.update({ where: { id }, data });
   }
 
+  /** A double-tap or retried client request should resume an already-in-flight
+   * checkout rather than create a second concurrent PENDING subscription +
+   * PaymentIntent — mirrors PaymentRepository.findReusablePendingCollection. */
+  async findReusablePendingSubscription(input: {
+    userId: string;
+    planId: string;
+    paymentMethod: PaymentMethod;
+    since: Date;
+    now: Date;
+  }): Promise<{
+    subscription: OrganiserSubscription;
+    paymentId: string;
+    paymentReference: string;
+  } | null> {
+    const row = await this.prisma.organiserSubscription.findFirst({
+      where: {
+        userId: input.userId,
+        planId: input.planId,
+        status: "PENDING",
+        payment: {
+          paymentMethod: input.paymentMethod,
+          status: { in: ["CREATED", "PROVIDER_REQUESTED", "AWAITING_USER", "UNKNOWN", "RECONCILING"] },
+          createdAt: { gte: input.since },
+          expiresAt: { gt: input.now },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      include: { payment: true },
+    });
+    if (!row?.payment || !row.paymentId) return null;
+    return {
+      subscription: row,
+      paymentId: row.paymentId,
+      paymentReference: row.payment.reference,
+    };
+  }
+
   async createSubscription(input: {
     userId: string;
     planId: string;
@@ -427,7 +465,11 @@ export class OrganisationRepository {
     currency: string;
     provider: string;
     expiresAt: Date;
-  }): Promise<{ subscription: OrganiserSubscription; paymentId: string }> {
+  }): Promise<{
+    subscription: OrganiserSubscription;
+    paymentId: string;
+    paymentReference: string;
+  }> {
     return this.prisma.$transaction(async (tx) => {
       const plan = await tx.organiserPlan.findUniqueOrThrow({
         where: { id: input.planId },
@@ -470,9 +512,10 @@ export class OrganisationRepository {
           },
         },
       });
+      const reference = nextReference("ORG");
       const payment = await tx.paymentIntent.create({
         data: {
-          reference: nextReference("ORG"),
+          reference,
           userId: input.userId,
           purpose: "ORGANISER_PLAN",
           referenceId: subscription.id,
@@ -488,8 +531,60 @@ export class OrganisationRepository {
         where: { id: subscription.id },
         data: { paymentId: payment.id },
       });
-      return { subscription: updated, paymentId: payment.id };
+      return { subscription: updated, paymentId: payment.id, paymentReference: reference };
     });
+  }
+
+  /**
+   * Updates the PaymentIntent linked to an organiser subscription after calling the
+   * payment gateway — mirrors PaymentRepository.updatePaymentIntent's shape. Lives here
+   * (not in PaymentRepository) because OrganisationRepository must not import the
+   * payments module (OrganisationsModule deliberately has no dependency on
+   * PaymentsModule, to avoid a circular import — PaymentsModule depends on
+   * OrganisationsModule, not the other way around).
+   */
+  async updatePaymentIntentStatus(
+    paymentId: string,
+    input: {
+      status?: PaymentStatus | undefined;
+      providerTransactionId?: string | null | undefined;
+      failureReason?: string | null | undefined;
+    },
+  ): Promise<void> {
+    await this.prisma.paymentIntent.update({
+      where: { id: paymentId },
+      data: {
+        ...(input.status !== undefined ? { status: input.status } : {}),
+        ...(input.providerTransactionId !== undefined
+          ? { providerTransactionId: input.providerTransactionId }
+          : {}),
+        ...(input.failureReason !== undefined
+          ? { failureReason: input.failureReason }
+          : {}),
+      },
+    });
+  }
+
+  async findUserContact(
+    userId: string,
+  ): Promise<{ email: string | null; displayName: string | null; accountType: string } | null> {
+    return this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true, displayName: true, accountType: true },
+    });
+  }
+
+  /** See PaymentRepository.createNotification — same in-app inbox, same
+   * duplicate-webhook-safe createMany/skipDuplicates pattern. */
+  async createNotification(input: {
+    userId: string;
+    category: "ORGANIZERS";
+    type: string;
+    title: string;
+    body: string;
+    dedupeKey: string;
+  }): Promise<void> {
+    await this.prisma.notification.createMany({ data: [input], skipDuplicates: true });
   }
 
   async listSubscriptions(userId: string) {
@@ -530,7 +625,7 @@ export class OrganisationRepository {
     id: string;
     now: Date;
     actorId?: string;
-  }): Promise<OrganiserSubscription | null> {
+  }): Promise<{ subscription: OrganiserSubscription; applied: boolean } | null> {
     const existing = await this.prisma.organiserSubscription.findUnique({
       where: { id: input.id },
       include: { plan: true },
@@ -548,10 +643,12 @@ export class OrganisationRepository {
       startsAt.getTime() + durationDays * 24 * 60 * 60 * 1000,
     );
     return this.prisma.$transaction(async (tx) => {
-      const owner = await tx.user.findUniqueOrThrow({ where: { id: existing.userId }, select: { accountType: true } });
-      if (owner.accountType !== "POSTER") {
-        throw AppError.forbidden("Organiser access requires an approved application.");
-      }
+      // Subscription (billing) activation is fully automatic on confirmed payment, for
+      // every path — automatic Paypack checkout, an admin's direct force-activate, or a
+      // reconciliation recovery. Organiser ACCESS (POSTER + an Organisation) is a
+      // separate condition: it requires the applicant's OrganiserApplication content to
+      // also have been manually approved by an admin (see grantOrganiserAccessIfEligible
+      // below) — paying does not, by itself, approve the application or grant access.
       const { count } = await tx.organiserSubscription.updateMany({
         where: { id: input.id, status: "PENDING" },
         data: {
@@ -565,7 +662,15 @@ export class OrganisationRepository {
         const current = await tx.organiserSubscription.findUnique({
           where: { id: input.id },
         });
-        if (current?.status === "ACTIVE") return current;
+        if (current?.status === "ACTIVE") {
+          // This subscription was already activated by an earlier call (a race, a
+          // retry, or an admin's on-demand recheck) — repeating activation itself is
+          // rightly a no-op, but access can still be stuck pending an application that
+          // has since been approved, so catch that up here too, not only on first
+          // activation.
+          await this.grantOrganiserAccessIfEligible(tx, existing.userId);
+          return { subscription: current, applied: false };
+        }
         throw AppError.conflict(
           ERROR_CODES.VALIDATION_FAILED,
           "Only pending subscriptions can be activated.",
@@ -582,7 +687,7 @@ export class OrganisationRepository {
       if (existing.paymentId) {
         await tx.paymentIntent.updateMany({
           where: { id: existing.paymentId, status: { not: "SUCCEEDED" } },
-          data: { status: "SUCCEEDED", paidAt: input.now },
+          data: { status: "SUCCEEDED", paidAt: input.now, failureReason: null },
         });
       }
       if (input.actorId) {
@@ -597,14 +702,64 @@ export class OrganisationRepository {
           },
         });
       }
-      await tx.user.update({
-        where: { id: existing.userId },
-        data: { accountType: "POSTER" },
-      });
-      return tx.organiserSubscription.findUniqueOrThrow({
+      await this.grantOrganiserAccessIfEligible(tx, existing.userId);
+      const activated = await tx.organiserSubscription.findUniqueOrThrow({
         where: { id: input.id },
       });
+      return { subscription: activated, applied: true };
     });
+  }
+
+  /**
+   * Grants organiser access (POSTER account type + an Organisation) only once BOTH
+   * conditions are met: a confirmed, paid-and-active subscription (this method is only
+   * ever called once that is already true) AND an admin-approved OrganiserApplication —
+   * application content review stays manual (see OrganiserApplicationsService.review),
+   * never automated by a payment alone. Call this from wherever either side of that pair
+   * can newly become true: subscription activation (above) and application approval.
+   * Idempotent — safe to call repeatedly, and never creates a second Organisation for an
+   * owner who already has one.
+   */
+  /** Returns whether the user has (or was just given) organiser access. */
+  async grantOrganiserAccessIfEligible(
+    tx: Prisma.TransactionClient,
+    userId: string,
+  ): Promise<boolean> {
+    const user = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { accountType: true, activeOrganisationId: true },
+    });
+    if (user.accountType === "POSTER" && user.activeOrganisationId) return true;
+    const existingOrg = await tx.organisation.findFirst({ where: { ownerId: userId } });
+    if (existingOrg) {
+      await tx.user.update({
+        where: { id: userId },
+        data: { accountType: "POSTER", activeOrganisationId: user.activeOrganisationId ?? existingOrg.id },
+      });
+      return true;
+    }
+    const approvedApplication = await tx.organiserApplication.findFirst({
+      where: { userId, status: "APPROVED" },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!approvedApplication) return false;
+    const activeSubscription = await tx.organiserSubscription.findFirst({
+      where: { userId, status: "ACTIVE" },
+    });
+    if (!activeSubscription) return false;
+    const org = await tx.organisation.create({
+      data: {
+        ownerId: userId,
+        name: approvedApplication.name,
+        description: approvedApplication.description,
+        activities: approvedApplication.activities,
+        location: approvedApplication.location,
+        website: approvedApplication.website,
+      },
+    });
+    await tx.organisationMember.create({ data: { organisationId: org.id, userId, role: "OWNER" } });
+    await tx.user.update({ where: { id: userId }, data: { accountType: "POSTER", activeOrganisationId: org.id } });
+    return true;
   }
 
   /**

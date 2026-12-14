@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
+import { Clock } from "../../../../common/clock.js";
 import { AppError } from "../../../../common/errors/app-error.js";
 import { StorageService } from "../../../../infrastructure/storage/storage.service.js";
 import type {
@@ -10,7 +11,11 @@ import type {
   UpdatePackageDto,
 } from "../api/dto/live-coins.dto.js";
 import { giftHasVisual, hasDuplicateIds } from "../domain/live-coins.js";
-import { LiveCoinsRepository, type PageFilters } from "../infrastructure/live-coins.repository.js";
+import {
+  LiveCoinsRepository,
+  type PageFilters,
+  type PurchaseIntentPageFilters,
+} from "../infrastructure/live-coins.repository.js";
 
 export interface UploadedIconFile {
   readonly filename: string;
@@ -23,6 +28,7 @@ export class LiveCoinsAdminService {
   constructor(
     private readonly repo: LiveCoinsRepository,
     private readonly storage: StorageService,
+    private readonly clock: Clock,
   ) {}
 
   listPackages() {
@@ -176,5 +182,18 @@ export class LiveCoinsAdminService {
 
   listWallets(filters: PageFilters) {
     return this.repo.listWallets(filters);
+  }
+
+  listPurchases(filters: PurchaseIntentPageFilters) {
+    return this.repo.listPurchaseIntents(filters, this.clock.now());
+  }
+
+  async listReconciliation(filters: PurchaseIntentPageFilters) {
+    const now = this.clock.now();
+    const [page, stats] = await Promise.all([
+      this.repo.listPurchaseIntents(filters, now),
+      this.repo.purchaseStats(now),
+    ]);
+    return { ...page, stats };
   }
 }

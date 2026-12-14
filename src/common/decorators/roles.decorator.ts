@@ -15,6 +15,7 @@ export const CONSOLE_PERMISSIONS = [
   "organisers:verify",
   "promotions:manage",
   "subscriptions:activate",
+  "payments:subscriptions:manage",
   "settings:manage",
   "chat:view",
   "chat:direct:view",
@@ -30,6 +31,9 @@ export const CONSOLE_PERMISSIONS = [
   "live:host-requests:manage",
   "live:catalog:manage",
   "live:wallets:read",
+  "live:transactions:read",
+  "live:withdrawals:manage",
+  "live:reconciliation:manage",
 ] as const;
 
 export type ConsolePermission = (typeof CONSOLE_PERMISSIONS)[number];

@@ -1,5 +1,4 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { SignJWT } from "jose";
 
 import { Clock } from "../../common/clock.js";
 import { AppError } from "../../common/errors/app-error.js";
@@ -7,6 +6,7 @@ import { ENV, type Env } from "../../config/env.js";
 import { PrismaService } from "../../infrastructure/database/prisma.service.js";
 
 import { LiveHostAccessService } from "./host-access/index.js";
+import { LiveDirectoryService, type LiveListing } from "./live-directory/live-directory.service.js";
 
 /**
  * Live sessions have no product-level time limit — a host can stay live
@@ -33,19 +33,8 @@ const LIVE_KEEPALIVE_MS = 120_000;
  */
 export const GROUP_CALL_ROOM_RE = /^ev1-[va]-[a-z0-9]{12,40}$/;
 
-type Room = { name: string; metadata?: string; num_participants?: number };
-type Listing = {
-  id: string;
-  host: { id: string; name: string; avatar?: string };
-  title: string;
-  mode: "video" | "voice";
-  startedAt: number;
-  endsAt: number;
-  availableUntil: number;
-  viewers: number;
-  chatEnabled: boolean;
-  blocked?: string[];
-};
+type Room = Parameters<LiveDirectoryService["listing"]>[0];
+
 @Injectable()
 export class LiveService {
   constructor(
@@ -53,76 +42,19 @@ export class LiveService {
     private readonly db: PrismaService,
     private readonly clock: Clock,
     private readonly hostAccess: LiveHostAccessService,
+    private readonly directory: LiveDirectoryService,
   ) {}
   configured() {
-    return !!(
-      this.env.LIVEKIT_URL &&
-      this.env.LIVEKIT_API_KEY &&
-      this.env.LIVEKIT_API_SECRET
-    );
+    return this.directory.configured();
   }
-  async signed(
-    video: Record<string, unknown>,
-    identity?: string,
-    name?: string,
-  ) {
-    if (!this.configured())
-      throw AppError.forbidden("Live broadcasting is not configured yet.");
-    let token = new SignJWT({ video, ...(name ? { name } : {}) })
-      .setProtectedHeader({ alg: "HS256" })
-      .setIssuer(this.env.LIVEKIT_API_KEY!)
-      .setIssuedAt()
-      .setExpirationTime("5m");
-    if (identity) token = token.setSubject(identity);
-    return token.sign(new TextEncoder().encode(this.env.LIVEKIT_API_SECRET));
+  signed(video: Record<string, unknown>, identity?: string, name?: string) {
+    return this.directory.signed(video, identity, name);
   }
-  async call<T>(
-    method: string,
-    body: Record<string, unknown> = {},
-    room?: string,
-  ): Promise<T> {
-    const token = await this.signed({
-      roomList: true,
-      roomCreate: true,
-      roomAdmin: true,
-      ...(room ? { room } : {}),
-    });
-    const base = this.env
-      .LIVEKIT_URL!.replace(/^wss:/, "https:")
-      .replace(/\/$/, "");
-    const response = await fetch(
-      `${base}/twirp/livekit.RoomService/${method}`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(10000),
-      },
-    );
-    if (!response.ok)
-      throw new Error(`Live media service unavailable (${response.status})`);
-    return response.json() as Promise<T>;
+  call<T>(method: string, body: Record<string, unknown> = {}, room?: string): Promise<T> {
+    return this.directory.call<T>(method, body, room);
   }
-  listing(room: Room): Listing | null {
-    if (!room.name.startsWith("eventis-live-")) return null;
-    try {
-      const value = JSON.parse(room.metadata || "{}") as Listing;
-      if (
-        value.id !== room.name ||
-        !value.host.id ||
-        value.endsAt <= this.clock.now().getTime()
-      )
-        return null;
-      return {
-        ...value,
-        viewers: Math.max(0, (room.num_participants ?? 0) - 1),
-      };
-    } catch {
-      return null;
-    }
+  listing(room: Room): LiveListing | null {
+    return this.directory.listing(room);
   }
   async list() {
     if (!this.configured())
@@ -159,13 +91,8 @@ export class LiveService {
       broadcastingAvailable: true,
     };
   }
-  async room(id: string) {
-    const result = await this.call<{ rooms?: Room[] }>("ListRooms", {
-      names: [id],
-    });
-    const listing = result.rooms?.[0] && this.listing(result.rooms[0]);
-    if (!listing) throw AppError.notFound("Live broadcast");
-    return listing;
+  room(id: string): Promise<LiveListing> {
+    return this.directory.room(id);
   }
   async actor(id: string) {
     const user = await this.db.user.findUnique({ where: { id } });
@@ -291,7 +218,7 @@ export class LiveService {
     const room = await this.room(id);
     if (room.host.id !== userId) throw AppError.forbidden();
     const now = this.clock.now().getTime();
-    const extended: Listing = {
+    const extended: LiveListing = {
       ...room,
       endsAt: now + LIVE_KEEPALIVE_MS,
       availableUntil: now + LIVE_KEEPALIVE_MS,
@@ -302,6 +229,17 @@ export class LiveService {
       id,
     );
     return { ok: true };
+  }
+  async updateTopic(id: string, userId: string, title: string) {
+    const room = await this.room(id);
+    if (room.host.id !== userId) throw AppError.forbidden();
+    const updated: LiveListing = { ...room, title };
+    await this.call(
+      "UpdateRoomMetadata",
+      { room: id, metadata: JSON.stringify(updated) },
+      id,
+    );
+    return { ok: true, title };
   }
   async stage(id: string, userId: string, identity: string, action: string) {
     const room = await this.room(id);

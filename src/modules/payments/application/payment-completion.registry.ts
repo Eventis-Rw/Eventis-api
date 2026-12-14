@@ -23,6 +23,8 @@ export interface PaymentCompletionContext {
 
 export interface PaymentCompletionHandler {
   onPaymentSucceeded(context: PaymentCompletionContext): Promise<void>;
+  /** Optional: a purpose with nothing useful to tell the user on failure (e.g. PROMOTION) can skip this. */
+  onPaymentFailed?(context: PaymentCompletionContext): Promise<void>;
 }
 
 @Injectable()
@@ -42,8 +44,9 @@ export class PaymentCompletionRegistry {
 
   /**
    * Dispatches confirmed success to the owning purpose. A purpose without a
-   * registered handler (e.g. ORGANISER_PLAN today) is logged and skipped —
-   * the payment intent is still marked SUCCEEDED by the caller.
+   * registered handler (e.g. PROMOTION, EVENT_INSTALLMENT if a caller skips
+   * their own registration) is logged and skipped — the payment intent is
+   * still marked SUCCEEDED by the caller.
    */
   async dispatchSucceeded(
     payment: PaymentIntentWithPlan,
@@ -57,5 +60,16 @@ export class PaymentCompletionRegistry {
       return;
     }
     await handler.onPaymentSucceeded({ payment, now });
+  }
+
+  /**
+   * Dispatches a confirmed failure/cancellation to the owning purpose, same
+   * routing as `dispatchSucceeded`. A purpose with no `onPaymentFailed` (or no
+   * handler at all) is simply skipped — the payment intent's own status is
+   * already updated by the caller regardless.
+   */
+  async dispatchFailed(payment: PaymentIntentWithPlan, now: Date): Promise<void> {
+    const handler = this.handlers.get(payment.purpose);
+    await handler?.onPaymentFailed?.({ payment, now });
   }
 }
