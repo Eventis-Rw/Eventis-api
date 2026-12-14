@@ -2762,6 +2762,8 @@ model TicketPass {
   @@index([userId, createdAt], map: "ticket_passes_user_created_idx")
   @@index([orderId], map: "ticket_passes_order_idx")
   @@map("ticket_passes")
+}
+
 // ---------- Live coins: Paypack cash-in purchase ----------
 
 enum LiveCoinPurchaseStatus {
