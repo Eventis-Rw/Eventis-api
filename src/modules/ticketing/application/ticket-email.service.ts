@@ -5,8 +5,9 @@ import {
   renderBadge,
   renderEmailLayout,
 } from "../../../infrastructure/email/email-layout.js";
-import type { SendEmailInput } from "../../../infrastructure/email/email-provider.js";
+import type { EmailAttachment, SendEmailInput } from "../../../infrastructure/email/email-provider.js";
 import { EmailService } from "../../../infrastructure/email/email.service.js";
+import { fallbackEventPalette } from "../domain/ticket-palette.js";
 import type {
   EventMaterialChange,
   TicketOrder,
@@ -14,11 +15,16 @@ import type {
 } from "../domain/ticketing.js";
 import type { TicketingEventSnapshot } from "../infrastructure/ticketing.repository.js";
 
+import { TicketPdfService } from "./ticket-pdf.service.js";
+
 @Injectable()
 export class TicketEmailService {
   private readonly logger = new Logger(TicketEmailService.name);
 
-  constructor(private readonly email: EmailService) {}
+  constructor(
+    private readonly email: EmailService,
+    private readonly ticketPdf: TicketPdfService,
+  ) {}
 
   /**
    * Sends ticketing emails immediately via the configured provider (Brevo in
@@ -49,55 +55,162 @@ export class TicketEmailService {
     const totalLabel =
       input.order.totalPriceMinor === 0n
         ? "Free RSVP"
-        : `${input.order.totalPriceMinor.toString(10)} ${input.order.currency}`;
+        : `${Number(input.order.totalPriceMinor).toLocaleString("en-US")} ${input.order.currency}`;
+
+    // Build the event-branded PDF ticket (adopting the event banner's exact colors)
+    // and attach it directly to the email + include one-tap download links.
+    let palette = fallbackEventPalette(input.event.coverImage ?? input.event.eventId);
+    const attachments: EmailAttachment[] = [];
+    try {
+      const generated = await this.ticketPdf.generateForOrder({
+        order: input.order,
+        passes: input.passes,
+        event: input.event,
+      });
+      palette = generated.palette;
+      attachments.push({
+        name: generated.filename,
+        contentBase64: generated.pdf.toString("base64"),
+      });
+    } catch (err) {
+      this.logger.warn(
+        { err, orderId: input.order.id },
+        "Could not generate PDF ticket attachment; sending HTML confirmation with download link",
+      );
+    }
+
+    const isFree = input.order.totalPriceMinor === 0n;
+    const isMulti = input.passes.length > 1;
+    const primaryGuestName = (input.passes[0]?.attendeeName ?? "").trim();
+    const firstName = primaryGuestName.split(/\s+/)[0] || "there";
+
+    const orderPdfUrl = this.ticketPdf.buildOrderDownloadUrl(input.order.id);
+    const tierBadgeLabel = isFree
+      ? "FREE RSVP"
+      : `${(input.passes[0]?.tierName ?? "TICKET").toUpperCase()} · ${totalLabel}`;
 
     const guestRowsHtml = input.passes
-      .map(
-        (pass) => `<tr>
-          <td style="padding:10px 12px;border-bottom:1px solid #eef0f4;font-size:14px;color:#111827;font-weight:bold;">${escapeHtml(pass.attendeeName)}</td>
-          <td style="padding:10px 12px;border-bottom:1px solid #eef0f4;font-size:13px;color:#4b5563;font-family:monospace;">${escapeHtml(pass.ticketCode)}</td>
-          <td style="padding:10px 12px;border-bottom:1px solid #eef0f4;font-size:13px;color:#4b5563;">${escapeHtml(pass.tableLabel ?? pass.tierName)}</td>
-        </tr>`,
-      )
+      .map((pass) => {
+        const passPdfUrl = this.ticketPdf.buildPassDownloadUrl(pass.id);
+        return `<tr>
+          <td style="padding:10px 12px;border-bottom:1px solid #eef0f4;font-size:13px;color:#111827;font-weight:bold;">${escapeHtml(pass.attendeeName)}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #eef0f4;font-size:12px;color:#4b5563;font-family:monospace;">${escapeHtml(pass.ticketCode)}</td>
+          <td style="padding:10px 12px;border-bottom:1px solid #eef0f4;font-size:12px;color:#4b5563;">${escapeHtml(pass.tableLabel ?? pass.tierName)}</td>
+          <td align="right" style="padding:10px 12px;border-bottom:1px solid #eef0f4;font-size:12px;">
+            <a href="${escapeHtml(passPdfUrl)}" style="color:${palette.accentSecondary};font-weight:bold;text-decoration:none;">PDF</a>
+          </td>
+        </tr>`;
+      })
       .join("");
 
-    const subject = `Your Eventis pass${input.passes.length > 1 ? "es" : ""} for ${input.event.title}`;
+    const bannerPreviewHtml = input.event.coverImage
+      ? `<img src="${escapeHtml(input.event.coverImage)}" alt="${escapeHtml(input.event.title)}" width="464" style="display:block;width:100%;max-height:176px;object-fit:cover;border-radius:14px;border:1px solid ${palette.accentPrimary};margin-bottom:16px;" />`
+      : "";
+
+    const ticketNoun = isFree ? "pass" : isMulti ? `${input.passes.length} tickets` : "ticket";
+    const subject = isFree
+      ? `Spot reserved! Collect your Eventis pass for ${input.event.title}`
+      : `You're in! Collect your Eventis ${ticketNoun} for ${input.event.title}`;
+
+    const introLine = isFree
+      ? `Your spot for <strong>${escapeHtml(input.event.title)}</strong> is officially reserved!`
+      : `Thank you for booking with Eventis — your ${isMulti ? `${input.passes.length} tickets` : "ticket"} for <strong>${escapeHtml(input.event.title)}</strong> ${isMulti ? "are" : "is"} confirmed and ready to collect.`;
+
+    const collectLine = isFree
+      ? `Your official event-branded PDF pass is attached right to this email, or you can collect it anytime with one tap below.`
+      : `Your official event-branded PDF ${isMulti ? "tickets are" : "ticket is"} attached right to this email, or you can collect ${isMulti ? "them" : "it"} anytime with one tap below.`;
+
+    const ctaLabel = isFree
+      ? "Collect Your PDF Pass"
+      : isMulti
+        ? `Collect Your ${input.passes.length} PDF Tickets`
+        : "Collect Your PDF Ticket";
+
     const cardInnerHtml = `
-      <tr><td style="padding:32px 28px 16px;">
-        ${renderBadge("TICKET CONFIRMED")}
-        <h1 style="margin:16px 0 8px;font-size:22px;line-height:28px;color:#111827;">You're in for ${escapeHtml(input.event.title)}</h1>
-        <p style="margin:0;font-size:14px;line-height:22px;color:#4b5563;">
-          Order <strong>${escapeHtml(input.order.orderCode)}</strong> is confirmed. Show each guest's QR pass in the Eventis app at the entrance.
+      <tr><td style="background:${palette.bgDeep};padding:24px 26px 22px;">
+        ${bannerPreviewHtml}
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+          <tr>
+            <td>
+              <span style="display:inline-block;padding:5px 11px;border-radius:999px;background:${palette.accentPrimary};color:${palette.textOnPrimary};font-size:11px;font-weight:bold;letter-spacing:0.5px;">
+                ${escapeHtml(dateStr)} · ${escapeHtml(input.event.time)}
+              </span>
+              <span style="display:inline-block;margin-left:6px;padding:5px 11px;border-radius:999px;background:${palette.accentSecondary};color:${palette.textOnSecondary};font-size:11px;font-weight:bold;letter-spacing:0.5px;">
+                ${escapeHtml(tierBadgeLabel)}
+              </span>
+            </td>
+          </tr>
+        </table>
+        <h1 style="margin:14px 0 4px;font-size:21px;line-height:27px;color:#FFFFFF;">${escapeHtml(input.event.title)}</h1>
+        <p style="margin:0;font-size:13px;line-height:20px;color:#E5E7EB;">
+          ${escapeHtml(input.event.location)}
         </p>
       </td></tr>
-      <tr><td style="padding:8px 28px 20px;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f9fafb;border-radius:12px;padding:14px 16px;">
+      <tr><td style="padding:24px 26px 14px;">
+        <p style="margin:0 0 10px;font-size:15px;line-height:22px;color:#111827;font-weight:bold;">
+          Hello ${escapeHtml(firstName)},
+        </p>
+        <p style="margin:0 0 10px;font-size:14px;line-height:22px;color:#374151;">
+          ${introLine}
+        </p>
+        <p style="margin:0 0 18px;font-size:14px;line-height:22px;color:#374151;">
+          ${collectLine}
+        </p>
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+          <tr>
+            <td style="border-radius:999px;background:${palette.accentPrimary};">
+              <a href="${escapeHtml(orderPdfUrl)}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:${palette.accentPrimary};color:${palette.textOnPrimary};font-size:14px;font-weight:bold;text-decoration:none;">
+                ${escapeHtml(ctaLabel)}
+              </a>
+            </td>
+          </tr>
+        </table>
+        <p style="margin:14px 0 0;font-size:12px;line-height:18px;color:#6b7280;">
+          At the entrance, simply show the QR code on your phone or printed PDF — your pass scans even without internet.
+        </p>
+      </td></tr>
+      <tr><td style="padding:8px 26px 14px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f9fafb;border-radius:12px;padding:12px 14px;">
+          <tr><td style="padding:4px 0;font-size:13px;color:#6b7280;">Order Reference</td><td align="right" style="padding:4px 0;font-size:13px;color:#111827;font-weight:bold;font-family:monospace;">${escapeHtml(input.order.orderCode)}</td></tr>
           <tr><td style="padding:4px 0;font-size:13px;color:#6b7280;">Date &amp; Time</td><td align="right" style="padding:4px 0;font-size:13px;color:#111827;font-weight:bold;">${escapeHtml(dateStr)} · ${escapeHtml(input.event.time)}</td></tr>
           <tr><td style="padding:4px 0;font-size:13px;color:#6b7280;">Venue</td><td align="right" style="padding:4px 0;font-size:13px;color:#111827;font-weight:bold;">${escapeHtml(input.event.location)}</td></tr>
           ${input.order.tableLabel ? `<tr><td style="padding:4px 0;font-size:13px;color:#6b7280;">Assigned Table</td><td align="right" style="padding:4px 0;font-size:13px;color:#111827;font-weight:bold;">${escapeHtml(input.order.tableLabel)}</td></tr>` : ""}
-          <tr><td style="padding:4px 0;font-size:13px;color:#6b7280;">Total Paid</td><td align="right" style="padding:4px 0;font-size:13px;color:#111827;font-weight:bold;">${escapeHtml(totalLabel)}</td></tr>
+          <tr><td style="padding:4px 0;font-size:13px;color:#6b7280;">Total</td><td align="right" style="padding:4px 0;font-size:13px;color:#111827;font-weight:bold;">${escapeHtml(totalLabel)}</td></tr>
         </table>
       </td></tr>
-      <tr><td style="padding:0 28px 28px;">
-        <p style="margin:0 0 10px;font-size:13px;font-weight:bold;color:#111827;">Guest Passes (${input.passes.length})</p>
+      <tr><td style="padding:0 26px 18px;">
+        <p style="margin:0 0 8px;font-size:13px;font-weight:bold;color:#111827;">Guest Passes (${input.passes.length})</p>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #eef0f4;border-radius:10px;border-collapse:collapse;">
           <thead>
             <tr style="background:#f9fafb;">
               <th align="left" style="padding:8px 12px;font-size:11px;text-transform:uppercase;color:#6b7280;">Guest</th>
               <th align="left" style="padding:8px 12px;font-size:11px;text-transform:uppercase;color:#6b7280;">Pass Code</th>
               <th align="left" style="padding:8px 12px;font-size:11px;text-transform:uppercase;color:#6b7280;">Tier / Table</th>
+              <th align="right" style="padding:8px 12px;font-size:11px;text-transform:uppercase;color:#6b7280;">Ticket</th>
             </tr>
           </thead>
           <tbody>${guestRowsHtml}</tbody>
         </table>
       </td></tr>
+      <tr><td style="padding:4px 26px 26px;">
+        <p style="margin:0;font-size:13px;line-height:20px;color:#4b5563;">
+          See you there,<br/>
+          <strong style="color:#111827;">The Eventis Team</strong>
+        </p>
+      </td></tr>
     `;
 
     const textLines = [
-      `Eventis Ticket Confirmation — ${input.event.title}`,
+      `Hello ${firstName},`,
+      "",
+      isFree
+        ? `Your spot for ${input.event.title} is officially reserved!`
+        : `Thank you for booking with Eventis — your ${ticketNoun} for ${input.event.title} ${isMulti ? "are" : "is"} confirmed and ready to collect.`,
+      `Your official PDF ${isFree ? "pass" : isMulti ? "tickets are" : "ticket is"} attached to this email, or collect anytime here: ${orderPdfUrl}`,
+      "",
       `Order: ${input.order.orderCode}`,
       `Date: ${dateStr} ${input.event.time}`,
-      `Location: ${input.event.location}`,
+      `Venue: ${input.event.location}`,
       ...(input.order.tableLabel ? [`Table: ${input.order.tableLabel}`] : []),
       `Total: ${totalLabel}`,
       "",
@@ -105,6 +218,11 @@ export class TicketEmailService {
       ...input.passes.map(
         (p) => `- ${p.attendeeName}: ${p.ticketCode} (${p.tableLabel ?? p.tierName})`,
       ),
+      "",
+      "Show the QR code on your phone or printed PDF at the entrance.",
+      "",
+      "See you there,",
+      "The Eventis Team",
     ];
 
     await this.deliver(
@@ -113,10 +231,11 @@ export class TicketEmailService {
         subject,
         html: renderEmailLayout({
           subject,
-          preheader: `Your Eventis pass for ${input.event.title} (${input.order.orderCode})`,
+          preheader: `Your PDF ticket for ${input.event.title} (${input.order.orderCode}) is attached`,
           cardInnerHtml,
         }),
         text: textLines.join("\n"),
+        ...(attachments.length > 0 ? { attachments } : {}),
       },
       { orderId: input.order.id, kind: "ticket-confirmed" },
     );

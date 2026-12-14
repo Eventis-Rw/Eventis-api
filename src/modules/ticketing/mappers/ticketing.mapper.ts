@@ -7,6 +7,7 @@
  */
 
 import type { PaymentIntent } from "../../payments/index.js";
+import type { EventTicketPalette } from "../domain/ticket-palette.js";
 import {
   availableTierCapacity,
   type EventGuestSummary,
@@ -222,7 +223,21 @@ export function toTicketPassWire(pass: TicketPass) {
   };
 }
 
-export function toTicketPassWithEventWire(pass: TicketPassWithEvent) {
+export function toTicketPaletteWire(palette: EventTicketPalette) {
+  return {
+    bg_deep: palette.bgDeep,
+    bg_panel: palette.bgPanel,
+    accent_primary: palette.accentPrimary,
+    accent_secondary: palette.accentSecondary,
+    text_on_primary: palette.textOnPrimary,
+    text_on_secondary: palette.textOnSecondary,
+  };
+}
+
+export function toTicketPassWithEventWire(
+  pass: TicketPassWithEvent,
+  palette?: EventTicketPalette,
+) {
   return {
     ...toTicketPassWire(pass),
     order_code: pass.orderCode,
@@ -236,6 +251,7 @@ export function toTicketPassWithEventWire(pass: TicketPassWithEvent) {
       end_time: pass.eventEndTime,
       location: pass.eventLocation,
       cover_image: pass.eventCoverImage,
+      ...(palette ? { ticket_palette: toTicketPaletteWire(palette) } : {}),
     },
   };
 }

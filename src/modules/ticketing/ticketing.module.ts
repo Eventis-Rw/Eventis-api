@@ -14,8 +14,10 @@ import { TicketCompletionRegistrar } from "./application/ticket-completion.regis
 import { TicketEmailService } from "./application/ticket-email.service.js";
 import { TicketEventChangeRegistrar } from "./application/ticket-event-change.registrar.js";
 import { TicketNotificationService } from "./application/ticket-notification.service.js";
+import { TicketPdfService } from "./application/ticket-pdf.service.js";
 import { TicketingConfigService } from "./application/ticketing-config.service.js";
 import { VenueLayoutService } from "./application/venue-layout.service.js";
+import { BannerThemeService } from "./infrastructure/banner-theme.service.js";
 import { TicketingRepository } from "./infrastructure/ticketing.repository.js";
 
 @Module({
@@ -26,9 +28,11 @@ import { TicketingRepository } from "./infrastructure/ticketing.repository.js";
   controllers: [TicketingController],
   providers: [
     TicketingRepository,
+    BannerThemeService,
     TicketingConfigService,
     VenueLayoutService,
     TableHoldService,
+    TicketPdfService,
     TicketEmailService,
     TicketNotificationService,
     TicketCheckoutService,
@@ -42,6 +46,7 @@ import { TicketingRepository } from "./infrastructure/ticketing.repository.js";
     TableHoldService,
     TicketCheckoutService,
     TicketCheckInService,
+    TicketPdfService,
   ],
 })
 export class TicketingModule {}
