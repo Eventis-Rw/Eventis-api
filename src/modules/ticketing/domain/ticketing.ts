@@ -15,7 +15,8 @@ export type TicketOrderStatus =
   | "CONFIRMED"
   | "EXPIRED"
   | "CANCELLED"
-  | "FAILED";
+  | "FAILED"
+  | "REFUNDED";
 export type TicketPassStatus = "ISSUED" | "CHECKED_IN" | "CANCELLED";
 export type TicketPaymentMethod = "MTN_MOMO" | "AIRTEL_MONEY" | "FREE";
 

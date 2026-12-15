@@ -376,4 +376,105 @@ export class TicketEmailService {
       { eventId: input.eventId, kind: "event-updated" },
     );
   }
+
+  /**
+   * Sends a secure invitation or access-reset email to a TICKET_SCANNER staff member.
+   * Never sends plain-text passwords — provides a one-time password setup link + scanner login URL.
+   */
+  async sendScannerStaffInvite(input: {
+    to: string;
+    staffName: string;
+    organiserName: string;
+    eventTitles: readonly string[];
+    loginUrl: string;
+    acceptInviteUrl?: string | null;
+    isReset?: boolean;
+    isExistingEventisAccount?: boolean;
+  }): Promise<void> {
+    const to = input.to.trim();
+    if (!to) return;
+
+    const subject = input.isReset
+      ? "Eventis Ticket Scanner — Reset Your Scanner Access"
+      : "You're Invited as Eventis Ticket Scanning Staff";
+
+    const eventsListHtml =
+      input.eventTitles.length > 0
+        ? `<ul style="margin:8px 0 0;padding-left:18px;color:#111827;font-size:13px;line-height:22px;">${input.eventTitles
+            .map((t) => `<li><strong>${escapeHtml(t)}</strong></li>`)
+            .join("")}</ul>`
+        : `<p style="margin:6px 0 0;font-size:13px;color:#4b5563;">Events assigned by ${escapeHtml(input.organiserName)} will appear on your scanner dashboard.</p>`;
+
+    const primaryUrl = input.acceptInviteUrl ?? input.loginUrl;
+    const primaryLabel = input.acceptInviteUrl
+      ? input.isReset
+        ? "Set New Scanner Password"
+        : "Activate Scanner Account"
+      : "Open Eventis Ticket Scanner";
+
+    const accountNote = input.isExistingEventisAccount
+      ? "Your existing Eventis account was granted restricted TICKET_SCANNER permissions — your existing Eventis login was not changed. You can set a dedicated scanner password using the button below or sign in directly at the scanner website."
+      : "Click the button below to create your secure scanner password. For your security, passwords are never sent by email and this setup link expires in 72 hours.";
+
+    const cardInnerHtml = `
+      <tr><td style="padding:32px 28px 16px;">
+        ${renderBadge("TICKET SCANNER ACCESS")}
+        <h1 style="margin:16px 0 8px;font-size:22px;line-height:28px;color:#111827;">
+          Hello ${escapeHtml(input.staffName || "there")},
+        </h1>
+        <p style="margin:0;font-size:14px;line-height:22px;color:#4b5563;">
+          <strong>${escapeHtml(input.organiserName)}</strong> ${input.isReset ? "reset your Ticket Scanner access" : "assigned you as Ticket Scanning Staff"} on Eventis.
+        </p>
+      </td></tr>
+      <tr><td style="padding:4px 28px 16px;">
+        <div style="background:#f9fafb;border:1px solid #eef0f4;border-radius:12px;padding:14px 16px;">
+          <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:#6b7280;font-weight:bold;">Assigned Events</div>
+          ${eventsListHtml}
+        </div>
+      </td></tr>
+      <tr><td style="padding:4px 28px 16px;">
+        <p style="margin:0;font-size:13px;line-height:21px;color:#4b5563;">
+          ${escapeHtml(accountNote)}
+        </p>
+      </td></tr>
+      <tr><td align="center" style="padding:8px 28px 20px;">
+        <a href="${escapeHtml(primaryUrl)}" style="display:inline-block;background:#F5B82E;color:#141108;font-weight:bold;font-size:14px;padding:13px 26px;border-radius:999px;text-decoration:none;">
+          ${escapeHtml(primaryLabel)}
+        </a>
+      </td></tr>
+      <tr><td style="padding:0 28px 28px;">
+        <p style="margin:0;font-size:12px;line-height:19px;color:#6b7280;text-align:center;">
+          Scanner Website Login: <a href="${escapeHtml(input.loginUrl)}" style="color:#b45309;font-weight:bold;text-decoration:none;">${escapeHtml(input.loginUrl)}</a>
+        </p>
+      </td></tr>
+    `;
+
+    const textLines = [
+      `Hello ${input.staffName || "there"},`,
+      "",
+      `${input.organiserName} ${input.isReset ? "reset your Ticket Scanner access" : "invited you as Ticket Scanning Staff"} on Eventis.`,
+      ...(input.eventTitles.length > 0
+        ? ["", "Assigned events:", ...input.eventTitles.map((t) => `- ${t}`)]
+        : []),
+      "",
+      accountNote,
+      "",
+      ...(input.acceptInviteUrl ? [`Activate / Set Password: ${input.acceptInviteUrl}`] : []),
+      `Scanner Login URL: ${input.loginUrl}`,
+    ];
+
+    await this.deliver(
+      {
+        to,
+        subject,
+        html: renderEmailLayout({
+          subject,
+          preheader: `Your Eventis Ticket Scanner access from ${input.organiserName}`,
+          cardInnerHtml,
+        }),
+        text: textLines.join("\n"),
+      },
+      { kind: input.isReset ? "scanner-staff-reset" : "scanner-staff-invite" },
+    );
+  }
 }

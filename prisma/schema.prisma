@@ -386,6 +386,11 @@ model Event {
   ticketHolds           TicketHold[]
   ticketOrders          TicketOrder[]
   ticketPasses          TicketPass[]
+  gates                 EventGate[]
+  gateInvites           EventGateInvite[]
+  gateScannerSessions   EventGateScannerSession[]
+  checkInLogs           TicketCheckInLog[]
+  scannerAssignments    EventScannerAssignment[]
 
   @@index([status, startDate], map: "events_status_start_idx")
   @@index([status, createdAt], map: "events_status_created_idx")
@@ -2542,6 +2547,7 @@ enum TicketOrderStatus {
   EXPIRED
   CANCELLED
   FAILED
+  REFUNDED
 
   @@map("ticket_order_status")
 }
@@ -2748,20 +2754,223 @@ model TicketPass {
   status         TicketPassStatus @default(ISSUED)
   checkedInAt    DateTime?        @map("checked_in_at") @db.Timestamptz(6)
   checkedInBy    String?          @map("checked_in_by") @db.Uuid
+  lastGateId     String?          @map("last_gate_id") @db.Uuid
+  isInside       Boolean          @default(false) @map("is_inside")
   clientScanId   String?          @unique @map("client_scan_id") @db.VarChar(80)
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  order     TicketOrder      @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  event     Event            @relation(fields: [eventId], references: [eventId], onDelete: Cascade)
-  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tier      EventTicketTier? @relation(fields: [tierId], references: [id], onDelete: SetNull)
-  venueItem VenueLayoutItem? @relation(fields: [venueItemId], references: [id], onDelete: SetNull)
+  order       TicketOrder        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  event       Event              @relation(fields: [eventId], references: [eventId], onDelete: Cascade)
+  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tier        EventTicketTier?   @relation(fields: [tierId], references: [id], onDelete: SetNull)
+  venueItem   VenueLayoutItem?   @relation(fields: [venueItemId], references: [id], onDelete: SetNull)
+  lastGate    EventGate?         @relation("PassLastGate", fields: [lastGateId], references: [id], onDelete: SetNull)
+  checkInLogs TicketCheckInLog[]
 
   @@index([eventId, status, createdAt], map: "ticket_passes_event_status_idx")
   @@index([userId, createdAt], map: "ticket_passes_user_created_idx")
   @@index([orderId], map: "ticket_passes_order_idx")
+  @@index([lastGateId], map: "ticket_passes_last_gate_idx")
   @@map("ticket_passes")
+}
+
+// ---------- Multi-Gate Door Check-In & Scoped Gate Staff ----------
+
+enum EventGateStatus {
+  OPEN
+  PAUSED
+  CLOSED
+
+  @@map("event_gate_status")
+}
+
+enum GateCheckInAction {
+  CHECK_IN
+  CHECK_OUT
+  REJECTED_DUPLICATE
+  REJECTED_WRONG_GATE
+  REJECTED_PAUSED_GATE
+  REJECTED_CANCELLED
+  REJECTED_REFUNDED
+  REJECTED_PENDING_PAYMENT
+  REJECTED_FAILED_PAYMENT
+  REJECTED_INVALID
+
+  @@map("gate_check_in_action")
+}
+
+enum ScannerStaffStatus {
+  INVITED
+  ACTIVE
+  INACTIVE
+
+  @@map("scanner_staff_status")
+}
+
+model EventGate {
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId        String          @map("event_id") @db.Uuid
+  name           String          @db.VarChar(80)
+  code           String          @db.VarChar(24)
+  zoneLabel      String?         @map("zone_label") @db.VarChar(60)
+  allowedTierIds String[]        @default([]) @map("allowed_tier_ids")
+  allowReentry   Boolean         @default(false) @map("allow_reentry")
+  status         EventGateStatus @default(OPEN)
+  position       Int             @default(0) @db.SmallInt
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  event           Event                     @relation(fields: [eventId], references: [eventId], onDelete: Cascade)
+  invites            EventGateInvite[]
+  scannerSessions    EventGateScannerSession[]
+  scannerAssignments EventScannerAssignment[]
+  checkedInPasses    TicketPass[]              @relation("PassLastGate")
+  checkInLogs        TicketCheckInLog[]
+
+  @@unique([eventId, code], map: "event_gates_event_code_key")
+  @@index([eventId, position], map: "event_gates_event_pos_idx")
+  @@map("event_gates")
+}
+
+model EventGateInvite {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId        String    @map("event_id") @db.Uuid
+  gateId         String?   @map("gate_id") @db.Uuid
+  allowedGateIds String[]  @default([]) @map("allowed_gate_ids")
+  label          String    @db.VarChar(100)
+  inviteCode     String    @unique @map("invite_code") @db.VarChar(20)
+  maxDevices     Int       @default(50) @map("max_devices")
+  claimedCount   Int       @default(0) @map("claimed_count")
+  createdBy      String    @map("created_by") @db.Uuid
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  event    Event                     @relation(fields: [eventId], references: [eventId], onDelete: Cascade)
+  gate     EventGate?                @relation(fields: [gateId], references: [id], onDelete: SetNull)
+  sessions EventGateScannerSession[]
+
+  @@index([eventId, revokedAt], map: "event_gate_invites_event_revoked_idx")
+  @@map("event_gate_invites")
+}
+
+model EventGateScannerSession {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId     String    @map("event_id") @db.Uuid
+  inviteId    String    @map("invite_id") @db.Uuid
+  gateId      String?   @map("gate_id") @db.Uuid
+  staffName   String    @map("staff_name") @db.VarChar(80)
+  deviceLabel String?   @map("device_label") @db.VarChar(120)
+  userId      String?   @map("user_id") @db.Uuid
+  tokenHash   String    @unique @map("token_hash") @db.Char(64)
+  scansCount  Int       @default(0) @map("scans_count")
+  lastSeenAt  DateTime? @map("last_seen_at") @db.Timestamptz(6)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  event       Event              @relation(fields: [eventId], references: [eventId], onDelete: Cascade)
+  invite      EventGateInvite    @relation(fields: [inviteId], references: [id], onDelete: Cascade)
+  gate        EventGate?         @relation(fields: [gateId], references: [id], onDelete: SetNull)
+  checkInLogs TicketCheckInLog[]
+
+  @@index([eventId, revokedAt], map: "event_gate_scanner_sessions_event_revoked_idx")
+  @@index([inviteId], map: "event_gate_scanner_sessions_invite_idx")
+  @@index([gateId], map: "event_gate_scanner_sessions_gate_idx")
+  @@map("event_gate_scanner_sessions")
+}
+
+model TicketCheckInLog {
+  id                String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId           String            @map("event_id") @db.Uuid
+  passId            String?           @map("pass_id") @db.Uuid
+  gateId            String?           @map("gate_id") @db.Uuid
+  scannerSessionId  String?           @map("scanner_session_id") @db.Uuid
+  scannerStaffId    String?           @map("scanner_staff_id") @db.Uuid
+  actorUserId       String?           @map("actor_user_id") @db.Uuid
+  staffName         String?           @map("staff_name") @db.VarChar(80)
+  staffEmail        String?           @map("staff_email") @db.VarChar(255)
+  action            GateCheckInAction
+  ticketCode        String?           @map("ticket_code") @db.VarChar(40)
+  clientScanId      String?           @map("client_scan_id") @db.VarChar(80)
+  syncedFromOffline Boolean           @default(false) @map("synced_from_offline")
+  scannedAt         DateTime          @default(now()) @map("scanned_at") @db.Timestamptz(6)
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  event          Event                    @relation(fields: [eventId], references: [eventId], onDelete: Cascade)
+  pass           TicketPass?              @relation(fields: [passId], references: [id], onDelete: SetNull)
+  gate           EventGate?               @relation(fields: [gateId], references: [id], onDelete: SetNull)
+  scannerSession EventGateScannerSession? @relation(fields: [scannerSessionId], references: [id], onDelete: SetNull)
+  scannerStaff   EventScannerStaff?       @relation(fields: [scannerStaffId], references: [id], onDelete: SetNull)
+
+  @@index([eventId, scannedAt], map: "ticket_check_in_logs_event_scanned_idx")
+  @@index([eventId, gateId, action], map: "ticket_check_in_logs_event_gate_action_idx")
+  @@index([eventId, scannerStaffId, action], map: "ticket_check_in_logs_event_staff_action_idx")
+  @@index([passId, scannedAt], map: "ticket_check_in_logs_pass_scanned_idx")
+  @@map("ticket_check_in_logs")
+}
+
+/// Persistent organizer-managed email scanner accounts (TICKET_SCANNER role).
+/// Links to an existing User when email matches without duplicating users or altering their credentials.
+model EventScannerStaff {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organiserId     String             @map("organiser_id") @db.Uuid
+  userId          String?            @map("user_id") @db.Uuid
+  email           String             @db.VarChar(255)
+  name            String             @db.VarChar(120)
+  role            String             @default("TICKET_SCANNER") @db.VarChar(32)
+  passwordHash    String?            @map("password_hash") @db.VarChar(255)
+  status          ScannerStaffStatus @default(INVITED)
+  inviteTokenHash String?            @unique @map("invite_token_hash") @db.Char(64)
+  inviteExpiresAt DateTime?          @map("invite_expires_at") @db.Timestamptz(6)
+  lastLoginAt     DateTime?          @map("last_login_at") @db.Timestamptz(6)
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  assignments  EventScannerAssignment[]
+  authSessions EventScannerAuthSession[]
+  checkInLogs  TicketCheckInLog[]
+
+  @@unique([organiserId, email], map: "event_scanner_staff_organiser_email_key")
+  @@index([email], map: "event_scanner_staff_email_idx")
+  @@index([userId], map: "event_scanner_staff_user_idx")
+  @@map("event_scanner_staff")
+}
+
+/// Event-level RBAC mapping each scanning staff member to specific organizer events.
+model EventScannerAssignment {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  staffId   String   @map("staff_id") @db.Uuid
+  eventId   String   @map("event_id") @db.Uuid
+  gateId    String?  @map("gate_id") @db.Uuid
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  staff EventScannerStaff @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  event Event             @relation(fields: [eventId], references: [eventId], onDelete: Cascade)
+  gate  EventGate?        @relation(fields: [gateId], references: [id], onDelete: SetNull)
+
+  @@unique([staffId, eventId], map: "event_scanner_assignments_staff_event_key")
+  @@index([eventId, isActive], map: "event_scanner_assignments_event_active_idx")
+  @@map("event_scanner_assignments")
+}
+
+/// Revocable authenticated sessions for TICKET_SCANNER web & mobile logins.
+model EventScannerAuthSession {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  staffId    String    @map("staff_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash") @db.Char(64)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
+  lastSeenAt DateTime? @map("last_seen_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  staff EventScannerStaff @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@index([staffId, revokedAt], map: "event_scanner_auth_sessions_staff_revoked_idx")
+  @@map("event_scanner_auth_sessions")
 }
 
 // ---------- Live coins: Paypack cash-in purchase ----------

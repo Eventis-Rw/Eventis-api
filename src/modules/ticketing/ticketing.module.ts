@@ -6,7 +6,11 @@ import { EventsModule } from "../events/index.js";
 import { PaymentsModule } from "../payments/index.js";
 import { PlatformModule } from "../platform/index.js";
 
+import { GateCheckInController } from "./api/gate-checkin.controller.js";
+import { ScannerStaffController } from "./api/scanner-staff.controller.js";
 import { TicketingController } from "./api/ticketing.controller.js";
+import { GateCheckInService } from "./application/gate-checkin.service.js";
+import { ScannerStaffService } from "./application/scanner-staff.service.js";
 import { TableHoldService } from "./application/table-hold.service.js";
 import { TicketCheckInService } from "./application/ticket-checkin.service.js";
 import { TicketCheckoutService } from "./application/ticket-checkout.service.js";
@@ -18,6 +22,8 @@ import { TicketPdfService } from "./application/ticket-pdf.service.js";
 import { TicketingConfigService } from "./application/ticketing-config.service.js";
 import { VenueLayoutService } from "./application/venue-layout.service.js";
 import { BannerThemeService } from "./infrastructure/banner-theme.service.js";
+import { GateCheckInRepository } from "./infrastructure/gate-checkin.repository.js";
+import { ScannerStaffRepository } from "./infrastructure/scanner-staff.repository.js";
 import { TicketingRepository } from "./infrastructure/ticketing.repository.js";
 
 @Module({
@@ -25,9 +31,11 @@ import { TicketingRepository } from "./infrastructure/ticketing.repository.js";
   // to a payment provider directly and registers completion via PaymentCompletionRegistry.
   // EventsModule owns event updates; ticketing subscribes one-way via EventChangeRegistry.
   imports: [PaymentsModule, PlatformModule, EventsModule, EmailModule, PushModule],
-  controllers: [TicketingController],
+  controllers: [TicketingController, GateCheckInController, ScannerStaffController],
   providers: [
     TicketingRepository,
+    GateCheckInRepository,
+    ScannerStaffRepository,
     BannerThemeService,
     TicketingConfigService,
     VenueLayoutService,
@@ -37,6 +45,8 @@ import { TicketingRepository } from "./infrastructure/ticketing.repository.js";
     TicketNotificationService,
     TicketCheckoutService,
     TicketCheckInService,
+    GateCheckInService,
+    ScannerStaffService,
     TicketCompletionRegistrar,
     TicketEventChangeRegistrar,
   ],
@@ -46,6 +56,8 @@ import { TicketingRepository } from "./infrastructure/ticketing.repository.js";
     TableHoldService,
     TicketCheckoutService,
     TicketCheckInService,
+    GateCheckInService,
+    ScannerStaffService,
     TicketPdfService,
   ],
 })

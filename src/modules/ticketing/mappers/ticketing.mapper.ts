@@ -237,11 +237,13 @@ export function toTicketPaletteWire(palette: EventTicketPalette) {
 export function toTicketPassWithEventWire(
   pass: TicketPassWithEvent,
   palette?: EventTicketPalette,
+  assignedGateLabel?: string | null,
 ) {
   return {
     ...toTicketPassWire(pass),
     order_code: pass.orderCode,
     payment_method: pass.paymentMethod.toLowerCase(),
+    assigned_gate_label: assignedGateLabel ?? null,
     event: {
       event_id: pass.eventId,
       title: pass.eventTitle,
