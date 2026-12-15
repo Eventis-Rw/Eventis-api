@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "bun:test";
 
 import { openApiDocument } from "./openapi.js";
@@ -5,6 +7,7 @@ import { openApiDocument } from "./openapi.js";
 type ResponseDescription = { description: string };
 type Operation = {
   get?: {
+    description?: string;
     security?: unknown[];
     responses?: Record<string, ResponseDescription>;
   };
@@ -18,6 +21,7 @@ type Operation = {
     responses?: Record<string, ResponseDescription>;
   };
   patch?: {
+    description?: string;
     security?: unknown[];
     requestBody?: { content?: Record<string, unknown> };
     responses?: Record<string, ResponseDescription>;
@@ -286,6 +290,33 @@ describe("openapi contract", () => {
     const chatPublicProfile = schemas.ChatPublicProfile as Schema;
     expect(chatPublicProfile.properties?.phone).toBeUndefined();
   });
+  it("documents the implemented map-pin persistence flow", () => {
+    const get = paths["/api/v1/me/preferences"]?.get;
+    const patch = paths["/api/v1/me/preferences"]?.patch;
+    expect(get?.security).toEqual([{ bearerAuth: [] }]);
+    expect(patch?.security).toEqual([{ bearerAuth: [] }]);
+    expect(patch?.requestBody?.content?.["application/json"]).toMatchObject({
+      schema: { $ref: "#/components/schemas/FindLoveLocationPreferences" },
+      example: { latitude: -1.9441, longitude: 30.0619 },
+    });
+    expect(patch?.description).toContain("No dedicated FindLove map-pin endpoint exists");
+    expect(
+      (openApiDocument.components.schemas as Record<string, Schema>)
+        .FindLoveLocationPreferences!.properties?.latitude,
+    ).toEqual(expect.objectContaining({ type: "number", minimum: -90, maximum: 90 }));
+    expect(
+      (openApiDocument.components.schemas as Record<string, Schema>)
+        .FindLoveLocationPreferences!.properties?.longitude,
+    ).toEqual(expect.objectContaining({ type: "number", minimum: -180, maximum: 180 }));
+  });
+
+  it("keeps the checked-in OpenAPI JSON synchronized with its generated source", () => {
+    const committed = JSON.parse(
+      readFileSync(new URL("../openapi.json", import.meta.url), "utf8"),
+    );
+    expect(committed).toEqual(openApiDocument);
+  });
+
   it("documents FindLove installment and mobile money payment contracts", () => {
     expect(paths["/api/v1/installments"]?.get).toBeDefined();
     expect(paths["/api/v1/installments"]?.get?.security).toBeUndefined();

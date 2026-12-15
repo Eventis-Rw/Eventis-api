@@ -305,6 +305,55 @@ Object.assign(paths, {
   "/api/v1/admin/live/gifts/{id}": { patch: { requestBody: multipart({ ...giftFields, isActive: text, removeIcon: text, sortOrder: { type: "integer" } }) } },
 });
 
+Object.assign(localSchemas, {
+  FindLoveLocationPreferences: {
+    type: "object",
+    description: "The saved FindLove discovery location. This is the only implemented map-pin persistence endpoint; there is no separate /pin route.",
+    properties: {
+      preferredLocation: { type: "string", nullable: true, maxLength: 120, description: "Human-readable place label." },
+      latitude: { type: "number", nullable: true, minimum: -90, maximum: 90, description: "WGS84 latitude in decimal degrees." },
+      longitude: { type: "number", nullable: true, minimum: -180, maximum: 180, description: "WGS84 longitude in decimal degrees." },
+      language: { type: "string", nullable: true, minLength: 2, maxLength: 10 },
+      categoryIds: { type: "array", maxItems: 50, items: { type: "string", format: "uuid" } },
+    },
+  },
+});
+
+Object.assign(paths, {
+  "/api/v1/me/preferences": {
+    get: {
+      tags: ["Settings"],
+      summary: "Get saved discovery preferences and map location",
+      description: "Returns the authenticated user's saved location preference. The latitude and longitude fields are the persisted map-pin coordinates used by the mobile settings/FindLove flow.",
+      security: [{ bearerAuth: [] }],
+      responses: {
+        "200": response("Saved preferences", ref("FindLoveLocationPreferences")),
+        "401": authFailure("Authentication required."),
+      },
+    },
+    patch: {
+      tags: ["Settings"],
+      summary: "Save or update the discovery map pin",
+      description: "Updates the authenticated user's preferences. Send latitude and longitude as decimal WGS84 degrees to save or move the map pin; each coordinate is optional in the backend and may be set to null to clear it. preferredLocation is only a display label. No dedicated FindLove map-pin endpoint exists.",
+      security: [{ bearerAuth: [] }],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: ref("FindLoveLocationPreferences"),
+            example: { preferredLocation: "Kigali", latitude: -1.9441, longitude: 30.0619 },
+          },
+        },
+      },
+      responses: {
+        "200": response("Preferences saved, including the updated map pin", ref("FindLoveLocationPreferences")),
+        "401": authFailure("Authentication required."),
+        "422": validationError,
+      },
+    },
+  },
+});
+
 export const openApiDocument = {
   openapi: "3.0.3",
   info: {
