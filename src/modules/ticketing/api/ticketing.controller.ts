@@ -24,6 +24,7 @@ import {
 } from "../../../common/guards/auth.guard.js";
 import { RolesGuard } from "../../../common/guards/roles.guard.js";
 import { zodPipe } from "../../../common/pipes/zod-validation.pipe.js";
+import { GateCheckInService } from "../application/gate-checkin.service.js";
 import { TableHoldService } from "../application/table-hold.service.js";
 import { TicketCheckInService } from "../application/ticket-checkin.service.js";
 import { TicketCheckoutService } from "../application/ticket-checkout.service.js";
@@ -77,6 +78,7 @@ export class TicketingController {
     private readonly tableHoldService: TableHoldService,
     private readonly checkoutService: TicketCheckoutService,
     private readonly checkInService: TicketCheckInService,
+    private readonly gateCheckInService: GateCheckInService,
     private readonly ticketPdfService: TicketPdfService,
   ) {}
 
@@ -278,16 +280,27 @@ export class TicketingController {
         uniqueEvents.set(pass.eventId, pass.eventCoverImage);
       }
     }
-    const paletteEntries = await Promise.all(
-      [...uniqueEvents.entries()].map(async ([eventId, coverImage]) => [
-        eventId,
-        await this.ticketPdfService.resolvePaletteForEvent({ eventId, coverImage }),
-      ] as const),
-    );
+    const eventIds = [...uniqueEvents.keys()];
+    const [paletteEntries, gatesByEventId] = await Promise.all([
+      Promise.all(
+        [...uniqueEvents.entries()].map(async ([eventId, coverImage]) => [
+          eventId,
+          await this.ticketPdfService.resolvePaletteForEvent({ eventId, coverImage }),
+        ] as const),
+      ),
+      this.gateCheckInService.resolveGateLabelsForEventIds(eventIds),
+    ]);
     const palettesByEventId = new Map(paletteEntries);
     return {
       passes: passes.map((pass) =>
-        toTicketPassWithEventWire(pass, palettesByEventId.get(pass.eventId)),
+        toTicketPassWithEventWire(
+          pass,
+          palettesByEventId.get(pass.eventId),
+          this.gateCheckInService.resolveAssignedGateLabel(
+            gatesByEventId.get(pass.eventId),
+            pass.tierId,
+          ),
+        ),
       ),
     };
   }
@@ -372,12 +385,22 @@ export class TicketingController {
       { userId: me.userId, role: me.role, roles: me.roles },
       id,
     );
-    const palette = await this.ticketPdfService.resolvePaletteForEvent({
-      eventId: pass.eventId,
-      coverImage: pass.eventCoverImage,
-    });
+    const [palette, gatesByEventId] = await Promise.all([
+      this.ticketPdfService.resolvePaletteForEvent({
+        eventId: pass.eventId,
+        coverImage: pass.eventCoverImage,
+      }),
+      this.gateCheckInService.resolveGateLabelsForEventIds([pass.eventId]),
+    ]);
     return {
-      pass: toTicketPassWithEventWire(pass, palette),
+      pass: toTicketPassWithEventWire(
+        pass,
+        palette,
+        this.gateCheckInService.resolveAssignedGateLabel(
+          gatesByEventId.get(pass.eventId),
+          pass.tierId,
+        ),
+      ),
     };
   }
 

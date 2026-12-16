@@ -126,6 +126,8 @@ const envSchema = z
     ADMIN_CONSOLE_URL: optionalUrl,
     /** Public base URL of this API (used to build signed PDF ticket download links in emails). */
     PUBLIC_API_URL: optionalUrl,
+    /** Public base URL of the Eventis web app (used to build /scanner/login & /scanner/accept-invite links in staff invite emails). */
+    WEB_APP_URL: optionalUrl,
 
     /** `fake` for local/tests (logs instead of sending); `brevo` for real email via Brevo. */
     EMAIL_PROVIDER: z.enum(["fake", "brevo", "disabled"]).default("fake"),

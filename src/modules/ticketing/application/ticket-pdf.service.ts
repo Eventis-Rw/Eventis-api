@@ -12,6 +12,7 @@ import { Inject, Injectable } from "@nestjs/common";
 
 import { AppError } from "../../../common/errors/app-error.js";
 import { ENV, type Env } from "../../../config/env.js";
+import { resolveAssignedGateLabelForTier } from "../domain/gate-checkin.js";
 import type { EventTicketPalette } from "../domain/ticket-palette.js";
 import {
   buildEventTicketPdf,
@@ -22,6 +23,7 @@ import {
   BannerThemeService,
   type EventBannerTheme,
 } from "../infrastructure/banner-theme.service.js";
+import { GateCheckInRepository } from "../infrastructure/gate-checkin.repository.js";
 import {
   TicketingRepository,
   type TicketingEventSnapshot,
@@ -43,6 +45,7 @@ const DEFAULT_PUBLIC_API_URL = "https://eventis-api.cousin-1.hubfly.app";
 export class TicketPdfService {
   constructor(
     private readonly repo: TicketingRepository,
+    private readonly gateRepo: GateCheckInRepository,
     private readonly bannerTheme: BannerThemeService,
     @Inject(ENV) private readonly env: Env,
   ) {}
@@ -100,12 +103,15 @@ export class TicketPdfService {
     event: TicketingEventSnapshot;
     theme?: EventBannerTheme;
   }): Promise<GeneratedTicketPdf> {
-    const theme =
-      input.theme ??
-      (await this.bannerTheme.resolveForEvent({
-        eventId: input.event.eventId,
-        coverImage: input.event.coverImage,
-      }));
+    const [theme, eventGates] = await Promise.all([
+      input.theme
+        ? Promise.resolve(input.theme)
+        : this.bannerTheme.resolveForEvent({
+            eventId: input.event.eventId,
+            coverImage: input.event.coverImage,
+          }),
+      this.gateRepo.listGates(input.event.eventId).catch(() => []),
+    ]);
 
     const isFreeOrder =
       input.order.totalPriceMinor === 0n || input.order.paymentMethod === "FREE";
@@ -121,6 +127,7 @@ export class TicketPdfService {
       qrPayload: pass.qrPayload,
       tierName: pass.tierName,
       tableLabel: pass.tableLabel,
+      entranceLabel: resolveAssignedGateLabelForTier(eventGates, pass.tierId),
       unitPriceMinor: pass.unitPriceMinor,
       currency: pass.currency,
       orderCode: input.order.orderCode,
@@ -192,10 +199,13 @@ export class TicketPdfService {
       await this.assertCanAccess(input.actor, pass.userId, pass.eventId);
     }
 
-    const theme = await this.bannerTheme.resolveForEvent({
-      eventId: pass.eventId,
-      coverImage: pass.eventCoverImage,
-    });
+    const [theme, eventGates] = await Promise.all([
+      this.bannerTheme.resolveForEvent({
+        eventId: pass.eventId,
+        coverImage: pass.eventCoverImage,
+      }),
+      this.gateRepo.listGates(pass.eventId).catch(() => []),
+    ]);
 
     const isFree =
       pass.unitPriceMinor === 0n || pass.paymentMethod === "FREE";
@@ -213,6 +223,7 @@ export class TicketPdfService {
           qrPayload: pass.qrPayload,
           tierName: pass.tierName,
           tableLabel: pass.tableLabel,
+          entranceLabel: resolveAssignedGateLabelForTier(eventGates, pass.tierId),
           unitPriceMinor: pass.unitPriceMinor,
           currency: pass.currency,
           orderCode: pass.orderCode,

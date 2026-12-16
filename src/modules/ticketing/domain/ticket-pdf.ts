@@ -42,6 +42,7 @@ export interface TicketPdfPassInput {
   readonly qrPayload: string;
   readonly tierName: string;
   readonly tableLabel?: string | null;
+  readonly entranceLabel?: string | null;
   readonly unitPriceMinor: bigint;
   readonly currency: string;
   readonly orderCode: string;
@@ -365,18 +366,22 @@ function buildTicketPageStream(
   );
   const cleanTier = pass.tierName.trim();
   const cleanTable = pass.tableLabel?.trim() ?? "";
-  const slotLabel = cleanTable
+  const cleanEntrance = pass.entranceLabel?.trim() ?? "";
+  const baseSlotLabel = cleanTable
     ? cleanTier && !cleanTable.toLowerCase().includes(cleanTier.toLowerCase())
       ? `${cleanTier} - ${cleanTable}`
       : `TABLE: ${cleanTable}`
     : `TIER: ${cleanTier || (pass.isFree ? "FREE RSVP" : "GENERAL")}`;
+  const slotLabel = cleanEntrance
+    ? `${baseSlotLabel}  |  GATE: ${cleanEntrance}`
+    : baseSlotLabel;
   ops.push(
     drawLeftText(
-      wrapText(slotLabel.toUpperCase(), 34, 1)[0] ?? slotLabel,
+      wrapText(slotLabel.toUpperCase(), 38, 1)[0] ?? slotLabel,
       28,
       26,
       "F2",
-      8.5,
+      8.2,
       palette.accentPrimary,
     ),
   );
