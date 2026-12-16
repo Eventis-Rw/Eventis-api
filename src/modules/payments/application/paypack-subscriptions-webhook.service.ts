@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 
 import { PaypackSubscriptionsPaymentProvider } from "../../../infrastructure/payment-gateways/paypack-subscriptions/index.js";
 import type { PaypackSubscriptionsWebhookDto } from "../api/dto/paypack-webhook.dto.js";
@@ -39,13 +39,20 @@ export class PaypackSubscriptionsWebhookService {
       return { received: true, duplicate: false };
     }
 
+    const amount = input.payload.data.amount;
+    if (!Number.isSafeInteger(amount) || amount < 0) {
+      throw new BadRequestException(
+        "Paypack amount must be a nonnegative safe integer",
+      );
+    }
+
     const status = statusFor(input.payload.data.status);
     return this.webhooks.processForProvider(this.provider, {
       providerEventId: input.payload.event_id,
       eventType: input.payload.kind,
       paymentReference: input.payload.data.ref,
       status,
-      amountMinor: BigInt(Math.round(input.payload.data.amount)),
+      amountMinor: BigInt(amount),
       currency: "RWF",
       providerTransactionId: input.payload.data.ref,
       rawBody: input.rawBody,

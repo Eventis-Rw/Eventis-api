@@ -1,9 +1,15 @@
 import { describe, expect, it } from "bun:test";
 
 import type { PaypackSubscriptionsPaymentProvider } from "../../../infrastructure/payment-gateways/paypack-subscriptions/index.js";
-import type { PaypackSubscriptionsWebhookDto } from "../api/dto/paypack-webhook.dto.js";
+import {
+  paypackSubscriptionsWebhookDto,
+  type PaypackSubscriptionsWebhookDto,
+} from "../api/dto/paypack-webhook.dto.js";
 
-import type { PaymentWebhookInput, PaymentWebhookService } from "./payment-webhook.service.js";
+import type {
+  PaymentWebhookInput,
+  PaymentWebhookService,
+} from "./payment-webhook.service.js";
 import { PaypackSubscriptionsWebhookService } from "./paypack-subscriptions-webhook.service.js";
 
 function payload(
@@ -36,12 +42,54 @@ function setup() {
       return Promise.resolve({ received: true, duplicate: false });
     },
   } as unknown as PaymentWebhookService;
-  const provider = { name: "paypack_subscriptions" } as unknown as PaypackSubscriptionsPaymentProvider;
+  const provider = {
+    name: "paypack_subscriptions",
+  } as unknown as PaypackSubscriptionsPaymentProvider;
   const service = new PaypackSubscriptionsWebhookService(webhooks, provider);
   return { service, calls, provider };
 }
 
 describe("PaypackSubscriptionsWebhookService", () => {
+  for (const amount of [
+    14999.6,
+    -1,
+    Number.MAX_SAFE_INTEGER + 1,
+    NaN,
+    Infinity,
+  ]) {
+    it(`rejects invalid amount ${amount} before processing the payment`, async () => {
+      const { service, calls } = setup();
+      const invalidPayload = payload({ amount });
+
+      expect(
+        paypackSubscriptionsWebhookDto.safeParse(invalidPayload).success,
+      ).toBe(false);
+      await expect(
+        service.process({
+          rawBody: Buffer.from("{}"),
+          signature: "sig",
+          payload: invalidPayload,
+        }),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(calls).toEqual([]);
+    });
+  }
+
+  for (const amount of [0, Number.MAX_SAFE_INTEGER]) {
+    it(`preserves the exact integer amount ${amount}`, async () => {
+      const { service, calls } = setup();
+      const validPayload = paypackSubscriptionsWebhookDto.parse(
+        payload({ amount }),
+      );
+      await service.process({
+        rawBody: Buffer.from("{}"),
+        signature: "sig",
+        payload: validPayload,
+      });
+      expect(calls[0]?.input.amountMinor).toBe(BigInt(amount));
+    });
+  }
+
   it("ignores CASHOUT events without touching PaymentWebhookService", async () => {
     const { service, calls } = setup();
 

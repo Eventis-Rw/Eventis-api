@@ -5,7 +5,12 @@ import { z } from "zod";
  * of the Live-coins webhook DTO (src/modules/live/live-coins/api/dto/live-coins.dto.ts)
  * rather than a shared import, to keep the two Paypack integrations fully decoupled.
  */
-const paypackTransactionStatus = z.enum(["pending", "successful", "success", "failed"]);
+const paypackTransactionStatus = z.enum([
+  "pending",
+  "successful",
+  "success",
+  "failed",
+]);
 
 export const paypackSubscriptionsWebhookDto = z.object({
   event_id: z.string().trim().min(1).max(160),
@@ -17,11 +22,13 @@ export const paypackSubscriptionsWebhookDto = z.object({
     fee: z.number(),
     merchant: z.string().trim().min(1).max(64),
     client: z.string().trim().min(1).max(32),
-    amount: z.number(),
+    amount: z.number().int().nonnegative(),
     provider: z.string().trim().max(32).optional(),
     status: paypackTransactionStatus,
     created_at: z.string().trim().min(1),
     processed_at: z.string().trim().min(1),
   }),
 });
-export type PaypackSubscriptionsWebhookDto = z.infer<typeof paypackSubscriptionsWebhookDto>;
+export type PaypackSubscriptionsWebhookDto = z.infer<
+  typeof paypackSubscriptionsWebhookDto
+>;
