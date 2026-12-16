@@ -30,6 +30,8 @@ describe("loadEnv", () => {
         ...valid,
         NODE_ENV: "production",
         PAYMENT_PROVIDER: "manual",
+        PAYPACK_WEBHOOK_MODE: "production",
+        PAYPACK_SUBSCRIPTIONS_WEBHOOK_MODE: "production",
         EMAIL_PROVIDER: "disabled",
         SMS_PROVIDER: "africas_talking",
         AT_USERNAME: "app",
