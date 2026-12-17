@@ -25,6 +25,7 @@ export interface UpdateEventInput {
   city?: string | null | undefined;
   latitude?: number | null | undefined;
   longitude?: number | null | undefined;
+  radiusMeters?: number | null | undefined;
   startDate?: Date | undefined;
   time?: string | undefined;
   endDate?: Date | null | undefined;
@@ -87,6 +88,7 @@ export class UpdateEventService {
         city: input.city,
         latitude: input.latitude,
         longitude: input.longitude,
+        radiusMeters: input.radiusMeters,
         startDate: input.startDate,
         time: input.time,
         endDate: input.endDate,
@@ -114,6 +116,7 @@ export class UpdateEventService {
         city: next.city,
         latitude: next.latitude,
         longitude: next.longitude,
+        radiusMeters: next.radiusMeters ?? null,
         startDate: next.startDate,
         time: next.time,
         endDate: next.endDate,

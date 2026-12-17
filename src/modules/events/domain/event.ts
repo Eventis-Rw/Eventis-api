@@ -24,6 +24,7 @@ export interface Event {
   readonly city: string | null;
   readonly latitude: number | null;
   readonly longitude: number | null;
+  readonly radiusMeters?: number | null;
   readonly startDate: Date;
   readonly time: string;
   readonly endDate: Date | null;
@@ -60,6 +61,7 @@ export interface CreateEventProps {
   city?: string | null | undefined;
   latitude?: number | null | undefined;
   longitude?: number | null | undefined;
+  radiusMeters?: number | null | undefined;
   startDate: Date;
   time: string;
   endDate?: Date | null | undefined;
@@ -87,6 +89,7 @@ export interface UpdateEventProps {
   city?: string | null | undefined;
   latitude?: number | null | undefined;
   longitude?: number | null | undefined;
+  radiusMeters?: number | null | undefined;
   startDate?: Date | undefined;
   time?: string | undefined;
   endDate?: Date | null | undefined;
@@ -189,6 +192,7 @@ export function createEvent(
     city: props.city?.trim() ?? null,
     latitude: props.latitude ?? null,
     longitude: props.longitude ?? null,
+    radiusMeters: props.radiusMeters ?? null,
     startDate: props.startDate,
     time: props.time.trim(),
     endDate,
@@ -242,6 +246,8 @@ export function applyEventUpdate(event: Event, props: UpdateEventProps): Event {
     latitude: props.latitude !== undefined ? props.latitude : event.latitude,
     longitude:
       props.longitude !== undefined ? props.longitude : event.longitude,
+    radiusMeters:
+      props.radiusMeters !== undefined ? props.radiusMeters : (event.radiusMeters ?? null),
     startDate: props.startDate !== undefined ? props.startDate : event.startDate,
     time: props.time !== undefined ? props.time.trim() : event.time,
     endDate:

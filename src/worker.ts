@@ -15,7 +15,7 @@ import {
 import { EngagementService } from "./modules/engagement/index.js";
 import { LiveCoinsReconciliationService } from "./modules/live/live-coins/application/live-coins-reconciliation.service.js";
 import { PaymentReconciliationService } from "./modules/payments/application/payment-reconciliation.service.js";
-import { AccountPurgeService } from "./modules/settings/index.js";
+import { AccountPurgeService, LocationNotificationService } from "./modules/settings/index.js";
 
 
 async function bootstrap(): Promise<void> {
@@ -42,6 +42,25 @@ async function bootstrap(): Promise<void> {
   };
   await runReminders();
   setInterval(() => void runReminders(), 15 * 60 * 1000);
+
+  const locations = app.get(LocationNotificationService);
+  let scanningLocations = false;
+  const runLocationScan = async () => {
+    if (scanningLocations) return;
+    scanningLocations = true;
+    try {
+      const count = await locations.scanRecentLocations();
+      if (count) logger.log(`Checked ${count} recent user location(s)`);
+    } catch (error) {
+      logger.error("Could not run the location notification scan", error);
+    } finally {
+      // Single-threaded reentrancy guard, as with the account purge below.
+      // eslint-disable-next-line require-atomic-updates
+      scanningLocations = false;
+    }
+  };
+  await runLocationScan();
+  setInterval(() => void runLocationScan(), 15 * 60 * 1000);
 
   const accountPurge = app.get(AccountPurgeService);
   let purging = false;

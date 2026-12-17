@@ -238,10 +238,12 @@ model User {
   eventReportsReviewed             EventReport[]                  @relation("EventReportReviewer")
   notificationPreference           UserNotificationPreference?
   preference                       UserPreference?
+  latestLocation                   UserLocation?
   preferenceCategories             UserPreferenceCategory[]
   phoneVerifications               PhoneVerification[]
   notifications                    Notification[]
   pushTokens                       PushToken[]
+  locationNotifications            UserLocationNotification[]
   uploads                          Upload[]
   supportReports                   SupportReport[]
   accountDeletionChallenges        AccountDeletionChallenge[]
@@ -351,6 +353,7 @@ model Event {
   city           String?     @db.VarChar(120)
   latitude       Decimal?    @db.Decimal(9, 6)
   longitude      Decimal?    @db.Decimal(9, 6)
+  radiusMeters   Int?       @map("radius_meters") @db.Integer
   endDate        DateTime?   @map("end_date") @db.Date
   endTime        String?     @map("end_time") @db.VarChar(20)
   timezone       String      @default("Africa/Kigali") @db.VarChar(40)
@@ -391,6 +394,7 @@ model Event {
   gateScannerSessions   EventGateScannerSession[]
   checkInLogs           TicketCheckInLog[]
   scannerAssignments    EventScannerAssignment[]
+  locationNotifications UserLocationNotification[]
 
   @@index([status, startDate], map: "events_status_start_idx")
   @@index([status, createdAt], map: "events_status_created_idx")
@@ -1389,6 +1393,22 @@ model UserPreference {
   @@map("user_preferences")
 }
 
+/// Latest authenticated location supplied by the user. It is intentionally
+/// single-row and never stores a location history.
+model UserLocation {
+  userId     String   @id @map("user_id") @db.Uuid
+  latitude   Decimal  @db.Decimal(9, 6)
+  longitude  Decimal  @db.Decimal(9, 6)
+  accuracy   Decimal? @db.Decimal(8, 2)
+  recordedAt DateTime @map("recorded_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([recordedAt], map: "user_locations_recorded_idx")
+  @@map("user_locations")
+}
+
 model UserPreferenceCategory {
   userId     String   @map("user_id") @db.Uuid
   categoryId String   @map("category_id") @db.Uuid
@@ -1456,6 +1476,19 @@ model Notification {
   @@index([userId, readAt, createdAt], map: "notifications_user_read_idx")
   @@index([userId, createdAt], map: "notifications_user_created_idx")
   @@map("notifications")
+}
+
+model UserLocationNotification {
+  userId         String   @map("user_id") @db.Uuid
+  eventId        String   @map("event_id") @db.Uuid
+  notifiedAt     DateTime @default(now()) @map("notified_at") @db.Timestamptz(6)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event Event @relation(fields: [eventId], references: [eventId], onDelete: Cascade)
+
+  @@id([userId, eventId], map: "user_location_notifications_pkey")
+  @@index([eventId], map: "user_location_notifications_event_idx")
+  @@map("user_location_notifications")
 }
 
 enum PushPlatform {
