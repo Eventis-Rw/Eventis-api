@@ -100,6 +100,7 @@ export const createEventDto = z
     city: nullableText(120),
     latitude: optionalNumber(-90, 90),
     longitude: optionalNumber(-180, 180),
+    radius_meters: z.coerce.number().int().min(50).max(100_000).nullable().optional(),
     start_date: dateSchema,
     time: z
       .string()

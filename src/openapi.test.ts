@@ -12,6 +12,7 @@ type Operation = {
     responses?: Record<string, ResponseDescription>;
   };
   post?: {
+    description?: string;
     security?: unknown[];
     requestBody?: { content?: Record<string, unknown> };
     responses?: Record<string, ResponseDescription>;
@@ -290,6 +291,17 @@ describe("openapi contract", () => {
     const chatPublicProfile = schemas.ChatPublicProfile as Schema;
     expect(chatPublicProfile.properties?.phone).toBeUndefined();
   });
+  it("documents location reporting and active/upcoming event matching", () => {
+    const operation = paths["/api/v1/me/location"]?.post;
+    expect(operation?.security).toEqual([{ bearerAuth: [] }]);
+    expect(operation?.requestBody?.content?.["application/json"]).toMatchObject({
+      schema: { $ref: "#/components/schemas/LocationUpdateRequest" },
+      example: { latitude: -1.9441, longitude: 30.0619, accuracy: 35 },
+    });
+    expect(operation?.description).toContain("Ended, cancelled, and unpublished events are never notified");
+    expect(operation?.responses?.["200"]).toBeDefined();
+  });
+
   it("documents the implemented map-pin persistence flow", () => {
     const get = paths["/api/v1/me/preferences"]?.get;
     const patch = paths["/api/v1/me/preferences"]?.patch;

@@ -5,7 +5,8 @@ node_modules
 dist/
 build/
 *.tsbuildinfo
-
+config/firebase-service-account.json
+src/config/firebase-service-account.json
 # Prisma — generated client lives under node_modules; never commit engines/cache
 # (schema + migrations under prisma/ ARE committed)
 .prisma/

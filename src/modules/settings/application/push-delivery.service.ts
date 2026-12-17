@@ -2,6 +2,7 @@ import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@ne
 import { Prisma } from "@prisma/client";
 
 import { PrismaService } from "../../../infrastructure/database/prisma.service.js";
+import { FirebaseAdminService } from "../../../infrastructure/notifications/firebase-admin.service.js";
 
 type Delivery = {
   id: string; token: string; user_id: string; title: string; body: string;
@@ -15,7 +16,10 @@ export class PushDeliveryService implements OnModuleInit, OnModuleDestroy {
   private timer?: ReturnType<typeof setInterval>;
   private pending?: Promise<void>;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly firebase: FirebaseAdminService,
+  ) {}
 
   onModuleInit() {
     this.timer = setInterval(() => {
@@ -47,12 +51,40 @@ export class PushDeliveryService implements OnModuleInit, OnModuleDestroy {
     for (const receipt of [false, true]) {
       const batch = rows.filter(row => Boolean(row.ticket) === receipt);
       if (!batch.length) continue;
+      const expoBatch = batch.filter((row) => row.token.startsWith("ExponentPushToken"));
+      const firebaseBatch = batch.filter((row) => !row.token.startsWith("ExponentPushToken"));
+      if (!receipt && firebaseBatch.length) {
+        for (const row of firebaseBatch) {
+          try {
+            await this.firebase.send(row.token, row.title, row.body, row.data);
+            await this.remove(row);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (message.includes("registration-token-not-registered") || message.includes("invalid-argument")) {
+              await this.prisma.pushToken.deleteMany({ where: { token: row.token, userId: row.user_id } });
+              await this.remove(row);
+            } else {
+              this.logger.warn(`Firebase push delivery failed: ${message}`);
+              await this.retry([row]);
+            }
+          }
+        }
+      }
+      if (!expoBatch.length) continue;
       try {
         const endpoint = receipt ? "getReceipts" : "send";
-        const payload = receipt ? { ids: batch.map(row => row.ticket) } : batch.map(row => ({
-          to: row.token, title: row.title, body: row.body, data: row.data,
-          channelId: "eventis", priority: "high", sound: "default", ttl: 3600,
-        }));
+        const payload = receipt
+          ? { ids: expoBatch.map(row => row.ticket) }
+          : expoBatch.map(row => ({
+              to: row.token,
+              title: row.title,
+              body: row.body,
+              data: row.data,
+              channelId: "eventis",
+              priority: "high",
+              sound: "default",
+              ttl: 3600,
+            }));
         const response = await fetch(`https://exp.host/--/api/v2/push/${endpoint}`, {
           method: "POST", headers: {
             "Content-Type": "application/json",
@@ -61,7 +93,7 @@ export class PushDeliveryService implements OnModuleInit, OnModuleDestroy {
         });
         if (!response.ok) throw new Error("Push gateway unavailable");
         const { data } = await response.json() as { data?: Record<string, Result> };
-        for (const [i, row] of batch.entries()) {
+        for (const [i, row] of expoBatch.entries()) {
           const result = data?.[row.ticket ?? String(i)];
           if (result?.status === "ok" && !receipt && result.id) {
             await this.prisma.$executeRaw`UPDATE push_deliveries SET ticket = ${result.id},

@@ -23,6 +23,7 @@ import {
 } from "../../../common/guards/auth.guard.js";
 import { RolesGuard } from "../../../common/guards/roles.guard.js";
 import { zodPipe } from "../../../common/pipes/zod-validation.pipe.js";
+import { LocationNotificationService } from "../application/location-notification.service.js";
 import { SettingsService } from "../application/settings.service.js";
 
 const idParamSchema = z.object({ id: z.string().uuid() });
@@ -61,6 +62,11 @@ const pushTokenSchema = z.object({
   token: z.string().trim().min(8).max(500),
   platform: z.enum(["IOS", "ANDROID"]),
 });
+const locationSchema = z.object({
+  latitude: z.coerce.number().min(-90).max(90),
+  longitude: z.coerce.number().min(-180).max(180),
+  accuracy: z.coerce.number().nonnegative().max(10_000).nullable().optional(),
+});
 const phoneVerificationSchema = z.object({
   phone: z.string().trim().min(1).max(30),
   purpose: z.enum(["SETTINGS", "PAYMENT", "CHAT"]).default("SETTINGS"),
@@ -75,7 +81,10 @@ const deletionRequestSchema = z.object({
 @Controller({ version: "1" })
 @UseGuards(AuthGuard, RolesGuard)
 export class SettingsController {
-  constructor(private readonly settings: SettingsService) {}
+  constructor(
+    private readonly settings: SettingsService,
+    private readonly locations: LocationNotificationService,
+  ) {}
 
   @Get("me/preferences")
   getPreferences(@CurrentUser() user: AuthenticatedUser | undefined) {
@@ -145,6 +154,15 @@ export class SettingsController {
     @Body(zodPipe(pushTokenSchema)) body: z.infer<typeof pushTokenSchema>,
   ) {
     return this.settings.registerPushToken(requireUser(user).userId, body);
+  }
+
+  @Post("me/location")
+  @HttpCode(200)
+  recordLocation(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body(zodPipe(locationSchema)) body: z.infer<typeof locationSchema>,
+  ) {
+    return this.locations.recordLocation(requireUser(user).userId, body);
   }
 
   @Delete("me/push-tokens")

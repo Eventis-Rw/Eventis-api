@@ -25,6 +25,7 @@ export interface CreateEventInput {
   city?: string | null | undefined;
   latitude?: number | null | undefined;
   longitude?: number | null | undefined;
+  radiusMeters?: number | null | undefined;
   startDate: Date;
   time: string;
   endDate?: Date | null | undefined;
@@ -77,6 +78,7 @@ export class CreateEventService {
           city: input.city,
           latitude: input.latitude,
           longitude: input.longitude,
+          radiusMeters: input.radiusMeters,
           startDate: input.startDate,
           time: input.time,
           endDate: input.endDate,
@@ -156,6 +158,7 @@ function repositoryInput(event: ReturnType<typeof createEvent>) {
     city: event.city,
     latitude: event.latitude,
     longitude: event.longitude,
+    radiusMeters: event.radiusMeters ?? null,
     startDate: event.startDate,
     time: event.time,
     endDate: event.endDate,

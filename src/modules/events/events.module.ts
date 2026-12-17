@@ -9,6 +9,7 @@ import { PlatformModule } from "../platform/index.js";
 
 import { EventsController } from "./api/events.controller.js";
 import { StatusesController } from "./api/statuses.controller.js";
+import { VenuesController } from "./api/venues.controller.js";
 import { CreateEventService } from "./application/create-event.service.js";
 import { DeleteEventService } from "./application/delete-event.service.js";
 import { EventChangeRegistry } from "./application/event-change.registry.js";
@@ -18,12 +19,13 @@ import { ListEventsService } from "./application/list-events.service.js";
 import { ShareEventService } from "./application/share-event.service.js";
 import { StatusesService } from "./application/statuses.service.js";
 import { UpdateEventService } from "./application/update-event.service.js";
+import { VenueSearchService } from "./application/venue-search.service.js";
 import { EventRepository } from "./infrastructure/event.repository.js";
 import { StatusRepository } from "./infrastructure/status.repository.js";
 
 @Module({
   imports: [PlatformModule, StorageModule, PrismaModule, OrganisationsModule],
-  controllers: [EventsController, StatusesController],
+  controllers: [EventsController, StatusesController, VenuesController],
   providers: [
     AuthGuard,
     RolesGuard,
@@ -38,6 +40,7 @@ import { StatusRepository } from "./infrastructure/status.repository.js";
     StatusesService,
     EventRepository,
     StatusRepository,
+    VenueSearchService,
   ],
 
   exports: [

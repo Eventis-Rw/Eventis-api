@@ -33,6 +33,7 @@ export class EventRepository {
     city: string | null;
     latitude: number | null;
     longitude: number | null;
+    radiusMeters: number | null;
     startDate: Date;
     time: string;
     endDate: Date | null;
@@ -148,6 +149,7 @@ export class EventRepository {
       city: string | null;
       latitude: number | null;
       longitude: number | null;
+      radiusMeters: number | null;
       startDate: Date;
       time: string;
       endDate: Date | null;
@@ -200,6 +202,7 @@ function toDomain(row: EventWithSaves): Event {
     city: row.city,
     latitude: row.latitude?.toNumber() ?? null,
     longitude: row.longitude?.toNumber() ?? null,
+    radiusMeters: row.radiusMeters,
     startDate: row.startDate,
     time: row.time,
     endDate: row.endDate,

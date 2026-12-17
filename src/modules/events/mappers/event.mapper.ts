@@ -12,6 +12,7 @@ export interface EventResponse {
   city: string | null;
   latitude: number | null;
   longitude: number | null;
+  radius_meters: number | null;
   start_date: string;
   time: string;
   end_date: string | null;
@@ -55,6 +56,7 @@ export function toEventResponse(event: Event, coverUrl?: string | null): EventRe
     city: event.city,
     latitude: event.latitude,
     longitude: event.longitude,
+    radius_meters: event.radiusMeters ?? null,
     start_date: formattedStartDate,
     time: event.time,
     end_date: event.endDate
