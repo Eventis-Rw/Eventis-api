@@ -1,5 +1,5 @@
 import { ERROR_CODES } from "@eventis/contracts";
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 
 import { Clock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
@@ -18,13 +18,19 @@ import {
   type TicketPassWithEvent,
   type TicketPaymentMethod,
 } from "../domain/ticketing.js";
+import { resolveEffectiveUnitPriceMinor } from "../domain/venue-layout.js";
 import {
   TicketingRepository,
   type PassBuilder,
   type TicketingEventSnapshot,
 } from "../infrastructure/ticketing.repository.js";
+import { VenueRealtimeGateway } from "../infrastructure/venue-realtime.gateway.js";
 
-import { isAdminActor, type TicketingActor } from "./event-access.helper.js";
+import {
+  assertEventManager,
+  isAdminActor,
+  type TicketingActor,
+} from "./event-access.helper.js";
 import { TicketEmailService } from "./ticket-email.service.js";
 import { TicketNotificationService } from "./ticket-notification.service.js";
 
@@ -33,6 +39,9 @@ export interface CheckoutTicketInput {
   readonly eventId: string;
   readonly tierId?: string | undefined;
   readonly tableId?: string | undefined;
+  readonly sectionName?: string | undefined;
+  readonly seatIds?: readonly string[] | undefined;
+  readonly seatLabels?: readonly string[] | undefined;
   readonly holdId?: string | undefined;
   readonly quantity: number;
   readonly attendeeName?: string | undefined;
@@ -61,6 +70,7 @@ export class TicketCheckoutService {
     private readonly notifications: TicketNotificationService,
     private readonly clock: Clock,
     @Inject(ENV) private readonly env: Env,
+    @Optional() private readonly realtime?: VenueRealtimeGateway,
   ) {}
 
   async checkout(input: CheckoutTicketInput): Promise<CheckoutTicketResult> {
@@ -93,16 +103,26 @@ export class TicketCheckoutService {
     const attendeePhone =
       input.attendeePhone?.trim() || user?.phone?.trim() || null;
 
-    // Resolve target inventory: either a 2D/3D venue table/zone OR a ticket tier.
-    const venueItem = input.tableId
-      ? await this.repo.findVenueItemForEvent(event.eventId, input.tableId)
+    // Resolve target inventory: optional individual VenueSeats, 2D/3D venue table/zone, OR ticket tier.
+    const selectedSeats =
+      input.seatIds && input.seatIds.length > 0
+        ? await this.repo.findVenueSeatsByIds(event.eventId, input.seatIds)
+        : [];
+    if (input.seatIds && input.seatIds.length > 0 && selectedSeats.length !== input.seatIds.length) {
+      throw AppError.notFound("Selected venue seat(s)");
+    }
+
+    const resolvedTableKey =
+      input.tableId ?? selectedSeats[0]?.venueItemId ?? undefined;
+    const venueItem = resolvedTableKey
+      ? await this.repo.findVenueItemForEvent(event.eventId, resolvedTableKey)
       : null;
-    if (input.tableId && (!venueItem || !venueItem.bookable)) {
+    if (resolvedTableKey && (!venueItem || !venueItem.bookable)) {
       throw AppError.notFound("Venue table");
     }
 
     const tier =
-      input.tierId && !venueItem
+      input.tierId
         ? await this.repo.findTierForEvent(event.eventId, input.tierId)
         : venueItem?.tierId
           ? await this.repo.findTierForEvent(event.eventId, venueItem.tierId)
@@ -115,6 +135,12 @@ export class TicketCheckoutService {
       }
     }
 
+    if (tier?.salesStartAt && tier.salesStartAt.getTime() > now.getTime()) {
+      throw AppError.conflict(
+        ERROR_CODES.EVENT_NOT_PUBLISHED,
+        `Ticket sales for "${tier.name}" have not started yet`,
+      );
+    }
     if (tier?.salesEndAt && tier.salesEndAt.getTime() <= now.getTime()) {
       throw AppError.conflict(
         ERROR_CODES.SOLD_OUT,
@@ -122,15 +148,24 @@ export class TicketCheckoutService {
       );
     }
 
+    const effectiveQty =
+      selectedSeats.length > 0 ? selectedSeats.length : input.quantity;
     const maxQty = venueItem
       ? Math.max(1, venueItem.seats)
       : (tier?.perOrderMax ?? DEFAULT_PER_ORDER_MAX);
 
-    if (input.quantity < 1 || input.quantity > maxQty) {
+    if (effectiveQty < 1 || effectiveQty > maxQty) {
       throw AppError.conflict(
         ERROR_CODES.QUANTITY_EXCEEDS_LIMIT,
         `You can book between 1 and ${maxQty} ticket(s) per order`,
       );
+    }
+    if (venueItem?.bookMode === "VARIABLE" && effectiveQty < venueItem.minSeats) {
+      throw AppError.validation({
+        quantity: [
+          `"${venueItem.label}" requires at least ${venueItem.minSeats} guest(s)`,
+        ],
+      });
     }
 
     const tierPriceMinor = tier
@@ -139,20 +174,42 @@ export class TicketCheckoutService {
         ? (event.priceMinor ?? 0n)
         : 0n;
 
+    const effectiveVenueUnitPriceMinor = venueItem
+      ? resolveEffectiveUnitPriceMinor({
+          itemPriceMinor: venueItem.priceMinor,
+          linkedTier: tier,
+          now,
+        })
+      : 0n;
+
+    const seatUnitPricesMinor =
+      selectedSeats.length > 0 && venueItem
+        ? selectedSeats.map((s) =>
+            resolveEffectiveUnitPriceMinor({
+              itemPriceMinor: venueItem.priceMinor,
+              seatPriceMinor: s.priceMinor,
+              linkedTier: tier,
+              now,
+            }),
+          )
+        : undefined;
+
     const pricing = calculateOrderPricing({
-      quantity: input.quantity,
+      quantity: effectiveQty,
       tierPriceMinor,
       venueItem: venueItem
         ? {
-            priceMinor: venueItem.priceMinor,
+            priceMinor: effectiveVenueUnitPriceMinor,
             bookMode: venueItem.bookMode,
             seats: venueItem.seats,
+            minSeats: venueItem.minSeats,
           }
         : null,
+      ...(seatUnitPricesMinor ? { seatUnitPricesMinor } : {}),
     });
 
     // Free events are individual 1-pass RSVPs (unless a free table was configured).
-    if (pricing.isFree && !venueItem && input.quantity > 1) {
+    if (pricing.isFree && !venueItem && effectiveQty > 1) {
       throw AppError.conflict(
         ERROR_CODES.QUANTITY_EXCEEDS_LIMIT,
         "Free RSVP is limited to 1 individual pass per person",
@@ -180,9 +237,21 @@ export class TicketCheckoutService {
       pricing.passCount,
     );
     const tierName = venueItem
-      ? venueItem.label
+      ? tier
+        ? `${venueItem.label} (${tier.name})`
+        : venueItem.label
       : (tier?.name ?? (pricing.isFree ? "General RSVP" : "General Admission"));
     const currency = venueItem?.currency ?? tier?.currency ?? event.currency;
+    const resolvedSeatIds = selectedSeats.map((s) => s.id);
+    const resolvedSeatLabels =
+      selectedSeats.length > 0
+        ? selectedSeats.map((s) => s.label)
+        : (input.seatLabels ?? []);
+    const resolvedSectionName =
+      input.sectionName ??
+      selectedSeats[0]?.sectionName ??
+      venueItem?.sectionName ??
+      null;
 
     const created = await this.repo.createOrderAtomic({
       eventId: event.eventId,
@@ -190,7 +259,11 @@ export class TicketCheckoutService {
       tierId: tier?.id ?? null,
       tierName,
       venueItemId: venueItem?.id ?? null,
+      sectionName: resolvedSectionName,
       tableLabel: venueItem?.label ?? null,
+      tableNumber: venueItem?.objectCode ?? venueItem?.label ?? null,
+      seatIds: resolvedSeatIds,
+      seatLabels: resolvedSeatLabels,
       holdId: input.holdId ?? null,
       inventoryUnits: pricing.inventoryUnits,
       passCount: pricing.passCount,
@@ -204,6 +277,15 @@ export class TicketCheckoutService {
       isFree: pricing.isFree,
       now,
       buildPass: this.makePassBuilder(event),
+    });
+
+    this.realtime?.emitAvailabilityUpdated({
+      eventId: event.eventId,
+      reason: pricing.isFree ? "order_confirmed" : "order_created",
+      venueItemId: created.order.venueItemId,
+      seatIds: created.order.seatIds,
+      tierId: created.order.tierId,
+      status: pricing.isFree ? "sold" : "payment_pending",
     });
 
     if (pricing.isFree) {
@@ -276,6 +358,14 @@ export class TicketCheckoutService {
         terminal,
         this.clock.now(),
       );
+      this.realtime?.emitAvailabilityUpdated({
+        eventId: failedOrder.eventId,
+        reason: terminal === "CANCELLED" ? "order_cancelled" : "order_failed",
+        venueItemId: failedOrder.venueItemId,
+        seatIds: failedOrder.seatIds,
+        tierId: failedOrder.tierId,
+        status: "available",
+      });
       return {
         order: failedOrder,
         passes: [],
@@ -341,6 +431,14 @@ export class TicketCheckoutService {
         terminal,
         this.clock.now(),
       );
+      this.realtime?.emitAvailabilityUpdated({
+        eventId: updated.eventId,
+        reason: terminal === "CANCELLED" ? "order_cancelled" : "order_failed",
+        venueItemId: updated.venueItemId,
+        seatIds: updated.seatIds,
+        tierId: updated.tierId,
+        status: "available",
+      });
       return {
         order: updated,
         passes: [],
@@ -406,6 +504,14 @@ export class TicketCheckoutService {
     });
 
     if (result.newlyConfirmed) {
+      this.realtime?.emitAvailabilityUpdated({
+        eventId: result.order.eventId,
+        reason: "order_confirmed",
+        venueItemId: result.order.venueItemId,
+        seatIds: result.order.seatIds,
+        tierId: result.order.tierId,
+        status: "sold",
+      });
       await Promise.all([
         this.emails.sendOrderConfirmation({
           order: result.order,
@@ -474,10 +580,44 @@ export class TicketCheckoutService {
       isEventOrganiser: isOrganiser,
     });
 
+    this.realtime?.emitAvailabilityUpdated({
+      eventId: cancelled.eventId,
+      reason: "order_cancelled",
+      venueItemId: cancelled.venueItemId,
+      seatIds: cancelled.seatId ? [cancelled.seatId] : [],
+      tierId: cancelled.tierId,
+      status: "cancelled",
+    });
+
     if (event) {
       await this.emails.sendPassCancelled({ pass: cancelled, event });
     }
     return cancelled;
+  }
+
+  async refundOrder(
+    actor: TicketingActor,
+    eventId: string,
+    orderId: string,
+    reason: string,
+  ): Promise<TicketOrder> {
+    await assertEventManager(this.repo, eventId, actor);
+    const refunded = await this.repo.refundOrderAtomic({
+      eventId,
+      orderId,
+      actorUserId: actor.userId,
+      reason,
+      now: this.clock.now(),
+    });
+    this.realtime?.emitAvailabilityUpdated({
+      eventId: refunded.eventId,
+      reason: "order_refunded",
+      venueItemId: refunded.venueItemId,
+      seatIds: refunded.seatIds,
+      tierId: refunded.tierId,
+      status: "refunded",
+    });
+    return refunded;
   }
 
   private makePassBuilder(event: TicketingEventSnapshot): PassBuilder {

@@ -3,7 +3,9 @@ import { z } from "zod";
 import {
   DEFAULT_PER_ORDER_MAX,
   MAX_ORDER_QUANTITY,
+  type EventSeatingMode,
   type TicketPaymentMethod,
+  type TicketTierCategory,
   type TicketingMode,
 } from "../../domain/ticketing.js";
 
@@ -22,10 +24,45 @@ const ticketingModeSchema = z
     value.toUpperCase() === "EXTERNAL" ? "EXTERNAL" : "IN_APP",
   );
 
+const seatingModeSchema = z
+  .enum(["standard", "reserved", "mixed", "STANDARD", "RESERVED", "MIXED"])
+  .default("standard")
+  .transform((value): EventSeatingMode => {
+    const upper = value.toUpperCase();
+    if (upper === "RESERVED") return "RESERVED";
+    if (upper === "MIXED") return "MIXED";
+    return "STANDARD";
+  });
+
+const tierCategorySchema = z
+  .enum([
+    "early_bird",
+    "regular",
+    "vip",
+    "vvip",
+    "student",
+    "corporate",
+    "group",
+    "custom",
+    "EARLY_BIRD",
+    "REGULAR",
+    "VIP",
+    "VVIP",
+    "STUDENT",
+    "CORPORATE",
+    "GROUP",
+    "CUSTOM",
+  ])
+  .default("regular")
+  .transform((value): TicketTierCategory => value.toUpperCase() as TicketTierCategory);
+
 const tierInputSchema = z
   .object({
     id: z.string().trim().max(80).optional(),
     name: z.string().trim().min(1).max(80),
+    category: tierCategorySchema.optional(),
+    category_preset: tierCategorySchema.optional(),
+    categoryPreset: tierCategorySchema.optional(),
     description: z.string().trim().max(300).nullable().optional(),
     price_minor: moneyMinorSchema.optional(),
     priceMinor: moneyMinorSchema.optional(),
@@ -36,6 +73,9 @@ const tierInputSchema = z
     perOrderMax: z.number().int().min(1).max(MAX_ORDER_QUANTITY).optional(),
     is_active: z.boolean().optional(),
     isActive: z.boolean().optional(),
+    available: z.boolean().optional(),
+    sales_start_at: z.coerce.date().nullable().optional(),
+    salesStartAt: z.coerce.date().nullable().optional(),
     sales_end_at: z.coerce.date().nullable().optional(),
     salesEndAt: z.coerce.date().nullable().optional(),
   })
@@ -52,12 +92,14 @@ const tierInputSchema = z
     return {
       id: t.id,
       name: t.name,
+      category: t.category ?? t.category_preset ?? t.categoryPreset ?? "REGULAR",
       description: t.description ?? null,
       priceMinor,
       currency: t.currency,
       capacity: t.capacity ?? null,
       perOrderMax: t.per_order_max ?? t.perOrderMax ?? DEFAULT_PER_ORDER_MAX,
-      isActive: t.is_active ?? t.isActive ?? true,
+      isActive: t.is_active ?? t.isActive ?? t.available ?? true,
+      salesStartAt: t.sales_start_at ?? t.salesStartAt ?? null,
       salesEndAt: t.sales_end_at ?? t.salesEndAt ?? null,
     };
   });
@@ -65,13 +107,23 @@ const tierInputSchema = z
 export const upsertTicketingConfigDto = z
   .object({
     mode: ticketingModeSchema,
+    seating_mode: seatingModeSchema.optional(),
+    seatingMode: seatingModeSchema.optional(),
+    seating_type: seatingModeSchema.optional(),
+    seatingType: seatingModeSchema.optional(),
     rsvp_enabled: z.boolean().optional(),
     rsvpEnabled: z.boolean().optional(),
     currency: z.string().trim().length(3).toUpperCase().default("RWF"),
-    tiers: z.array(tierInputSchema).min(1).max(30),
+    tiers: z.array(tierInputSchema).min(1).max(40),
   })
   .transform((body) => ({
     mode: body.mode,
+    seatingMode:
+      body.seating_mode ??
+      body.seatingMode ??
+      body.seating_type ??
+      body.seatingType ??
+      "STANDARD",
     rsvpEnabled: body.rsvp_enabled ?? body.rsvpEnabled ?? true,
     currency: body.currency,
     tiers: body.tiers.map((tier, index) => ({
@@ -88,15 +140,28 @@ export const createTableHoldDto = z
     tableId: z.string().trim().min(1).max(80).optional(),
     tier_id: z.string().uuid().optional(),
     tierId: z.string().uuid().optional(),
+    seat_ids: z.array(z.string().trim().min(1).max(80)).max(MAX_ORDER_QUANTITY).optional(),
+    seatIds: z.array(z.string().trim().min(1).max(80)).max(MAX_ORDER_QUANTITY).optional(),
     quantity: z.number().int().min(1).max(MAX_ORDER_QUANTITY).default(1),
   })
-  .transform((body) => ({
-    tableId: body.table_id ?? body.tableId,
-    tierId: body.tier_id ?? body.tierId,
-    quantity: body.quantity,
-  }))
-  .refine((body) => Boolean(body.tableId || body.tierId), {
-    message: "Either table_id or tier_id must be provided",
+  .transform((body) => {
+    const rawSeatIds = body.seat_ids ?? body.seatIds ?? [];
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const seatIds = rawSeatIds.filter((s) => uuidRe.test(s));
+    return {
+      tableId: body.table_id ?? body.tableId,
+      tierId: body.tier_id ?? body.tierId,
+      seatIds,
+      quantity:
+        seatIds.length > 0
+          ? seatIds.length
+          : rawSeatIds.length > 0
+            ? rawSeatIds.length
+            : body.quantity,
+    };
+  })
+  .refine((body) => Boolean(body.tableId || body.tierId || body.seatIds.length > 0), {
+    message: "Either table_id, tier_id, or seat_ids must be provided",
     path: ["table_id"],
   });
 
@@ -125,8 +190,18 @@ export const checkoutBookingDto = z
     tierId: emptyToUndefined(z.string().trim().min(1).max(80)),
     table_id: emptyToUndefined(z.string().trim().min(1).max(80)),
     tableId: emptyToUndefined(z.string().trim().min(1).max(80)),
+    section_id: emptyToUndefined(z.string().trim().min(1).max(80)),
+    sectionId: emptyToUndefined(z.string().trim().min(1).max(80)),
+    section_name: emptyToUndefined(z.string().trim().min(1).max(80)),
+    sectionName: emptyToUndefined(z.string().trim().min(1).max(80)),
+    seat_ids: z.array(z.string().trim().min(1).max(80)).max(MAX_ORDER_QUANTITY).optional(),
+    seatIds: z.array(z.string().trim().min(1).max(80)).max(MAX_ORDER_QUANTITY).optional(),
+    seat_labels: z.array(z.string().trim().min(1).max(80)).max(MAX_ORDER_QUANTITY).optional(),
+    seatLabels: z.array(z.string().trim().min(1).max(80)).max(MAX_ORDER_QUANTITY).optional(),
     hold_id: emptyToUndefined(z.string().uuid()),
     holdId: emptyToUndefined(z.string().uuid()),
+    idempotency_key: emptyToUndefined(z.string().trim().min(1).max(120)),
+    idempotencyKey: emptyToUndefined(z.string().trim().min(1).max(120)),
     quantity: z.number().int().min(1).max(MAX_ORDER_QUANTITY).default(1),
     attendee_name: emptyToUndefined(z.string().trim().min(1).max(120)),
     attendeeName: emptyToUndefined(z.string().trim().min(1).max(120)),
@@ -142,23 +217,39 @@ export const checkoutBookingDto = z
     payment_method: emptyToUndefined(paymentMethodSchema),
     paymentMethod: emptyToUndefined(paymentMethodSchema),
   })
-  .transform((body) => ({
-    eventId: body.event_id ?? body.eventId ?? "",
-    tierId: body.tier_id ?? body.tierId,
-    tableId: body.table_id ?? body.tableId,
-    holdId: body.hold_id ?? body.holdId,
-    quantity: body.quantity,
-    attendeeName: body.attendee_name ?? body.attendeeName,
-    guestNames: body.guest_names ?? body.guestNames,
-    deliveryEmail:
-      body.delivery_email ??
-      body.deliveryEmail ??
-      body.attendee_email ??
-      body.attendeeEmail,
-    attendeePhone:
-      body.attendee_phone ?? body.attendeePhone ?? body.phone_number,
-    paymentMethod: body.payment_method ?? body.paymentMethod,
-  }))
+  .transform((body) => {
+    const rawSeatIds = body.seat_ids ?? body.seatIds ?? [];
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const seatIds = rawSeatIds.filter((s) => uuidRe.test(s));
+    const seatLabels = body.seat_labels ?? body.seatLabels ?? [];
+    return {
+      eventId: body.event_id ?? body.eventId ?? "",
+      tierId: body.tier_id ?? body.tierId,
+      tableId: body.table_id ?? body.tableId,
+      sectionId: body.section_id ?? body.sectionId,
+      sectionName: body.section_name ?? body.sectionName,
+      seatIds,
+      seatLabels,
+      holdId: body.hold_id ?? body.holdId,
+      idempotencyKey: body.idempotency_key ?? body.idempotencyKey,
+      quantity:
+        seatIds.length > 0
+          ? seatIds.length
+          : rawSeatIds.length > 0
+            ? rawSeatIds.length
+            : body.quantity,
+      attendeeName: body.attendee_name ?? body.attendeeName,
+      guestNames: body.guest_names ?? body.guestNames,
+      deliveryEmail:
+        body.delivery_email ??
+        body.deliveryEmail ??
+        body.attendee_email ??
+        body.attendeeEmail,
+      attendeePhone:
+        body.attendee_phone ?? body.attendeePhone ?? body.phone_number,
+      paymentMethod: body.payment_method ?? body.paymentMethod,
+    };
+  })
   .refine((body) => body.eventId.length > 0, {
     message: "event_id is required",
     path: ["event_id"],

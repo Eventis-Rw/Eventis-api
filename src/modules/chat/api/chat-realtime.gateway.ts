@@ -83,6 +83,10 @@ export class ChatRealtimeGateway implements OnModuleDestroy {
     });
   }
 
+  getServer(): Server | null {
+    return this.io;
+  }
+
   async close(): Promise<void> {
     this.avatarChanges?.unsubscribe();
     this.newUserRegistrations?.unsubscribe();

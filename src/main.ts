@@ -22,6 +22,7 @@ import {
   runtimeVersion,
 } from "./infrastructure/runtime/runtime.js";
 import { ChatRealtimeGateway } from "./modules/chat/index.js";
+import { VenueRealtimeGateway } from "./modules/ticketing/index.js";
 import { openApiDocument } from "./openapi.js";
 
 async function bootstrap(): Promise<void> {
@@ -87,7 +88,12 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  app.get(ChatRealtimeGateway).attach(app.getHttpServer());
+  const chatGateway = app.get(ChatRealtimeGateway);
+  chatGateway.attach(app.getHttpServer());
+  const sharedIo = chatGateway.getServer();
+  if (sharedIo) {
+    app.get(VenueRealtimeGateway).attach(sharedIo);
+  }
   app.enableShutdownHooks();
 
   const env = app.get<Env>(ENV);

@@ -5,6 +5,7 @@ export { TableHoldService } from "./application/table-hold.service.js";
 export { TicketCheckoutService } from "./application/ticket-checkout.service.js";
 export { TicketCheckInService } from "./application/ticket-checkin.service.js";
 export { GateCheckInService } from "./application/gate-checkin.service.js";
+export { VenueRealtimeGateway } from "./infrastructure/venue-realtime.gateway.js";
 export type {
   EventGate,
   EventGateInvite,
@@ -29,10 +30,14 @@ export type {
 export type {
   VenueLayout,
   VenueLayoutItem,
+  VenueSeat,
   SavedVenueTemplate,
   VenueLayoutSummary,
   VenueItemKind,
+  VenueItemShape,
+  VenueTemplateCategory,
   VenueTemplateId,
   VenueBookMode,
   VenueElevation,
+  VenueAvailabilityStatus,
 } from "./domain/venue-layout.js";

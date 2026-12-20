@@ -386,6 +386,8 @@ model Event {
   ticketingConfig       EventTicketingConfig?
   ticketTiers           EventTicketTier[]
   venueLayout           VenueLayout?
+  venueSeats            VenueSeat[]
+  venueAuditLogs        VenueBookingAuditLog[]
   ticketHolds           TicketHold[]
   ticketOrders          TicketOrder[]
   ticketPasses          TicketPass[]
@@ -2570,8 +2572,38 @@ enum TicketingMode {
 enum VenueBookMode {
   TABLE
   SEAT
+  VARIABLE
 
   @@map("venue_book_mode")
+}
+
+enum EventSeatingMode {
+  STANDARD
+  RESERVED
+  MIXED
+
+  @@map("event_seating_mode")
+}
+
+enum TicketTierCategory {
+  EARLY_BIRD
+  REGULAR
+  VIP
+  VVIP
+  STUDENT
+  CORPORATE
+  GROUP
+  CUSTOM
+
+  @@map("ticket_tier_category")
+}
+
+enum VenueSeatStatus {
+  AVAILABLE
+  BLOCKED
+  SOLD
+
+  @@map("venue_seat_status")
 }
 
 enum TicketOrderStatus {
@@ -2594,13 +2626,14 @@ enum TicketPassStatus {
 }
 
 model EventTicketingConfig {
-  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  eventId     String        @unique @map("event_id") @db.Uuid
-  mode        TicketingMode @default(IN_APP)
-  rsvpEnabled Boolean       @default(true) @map("rsvp_enabled")
-  currency    String        @default("RWF") @db.Char(3)
-  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId     String           @unique @map("event_id") @db.Uuid
+  mode        TicketingMode    @default(IN_APP)
+  seatingMode EventSeatingMode @default(STANDARD) @map("seating_mode")
+  rsvpEnabled Boolean          @default(true) @map("rsvp_enabled")
+  currency    String           @default("RWF") @db.Char(3)
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   event Event @relation(fields: [eventId], references: [eventId], onDelete: Cascade)
 
@@ -2608,23 +2641,26 @@ model EventTicketingConfig {
 }
 
 model EventTicketTier {
-  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  eventId     String    @map("event_id") @db.Uuid
-  name        String    @db.VarChar(80)
-  description String?   @db.VarChar(300)
-  priceMinor  BigInt    @map("price_minor")
-  currency    String    @default("RWF") @db.Char(3)
-  capacity    Int?
-  soldCount   Int       @default(0) @map("sold_count")
-  perOrderMax Int       @default(10) @map("per_order_max") @db.SmallInt
-  position    Int       @default(0) @db.SmallInt
-  isActive    Boolean   @default(true) @map("is_active")
-  salesEndAt  DateTime? @map("sales_end_at") @db.Timestamptz(6)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id           String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId      String             @map("event_id") @db.Uuid
+  name         String             @db.VarChar(80)
+  category     TicketTierCategory @default(REGULAR)
+  description  String?            @db.VarChar(300)
+  priceMinor   BigInt             @map("price_minor")
+  currency     String             @default("RWF") @db.Char(3)
+  capacity     Int?
+  soldCount    Int                @default(0) @map("sold_count")
+  perOrderMax  Int                @default(10) @map("per_order_max") @db.SmallInt
+  position     Int                @default(0) @db.SmallInt
+  isActive     Boolean            @default(true) @map("is_active")
+  salesStartAt DateTime?          @map("sales_start_at") @db.Timestamptz(6)
+  salesEndAt   DateTime?          @map("sales_end_at") @db.Timestamptz(6)
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   event        Event             @relation(fields: [eventId], references: [eventId], onDelete: Cascade)
   venueItems   VenueLayoutItem[]
+  venueSeats   VenueSeat[]
   ticketHolds  TicketHold[]
   ticketOrders TicketOrder[]
   ticketPasses TicketPass[]
@@ -2646,43 +2682,87 @@ model VenueLayout {
 
   event Event             @relation(fields: [eventId], references: [eventId], onDelete: Cascade)
   items VenueLayoutItem[]
+  seats VenueSeat[]
 
   @@map("venue_layouts")
 }
 
 model VenueLayoutItem {
-  id         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  layoutId   String        @map("layout_id") @db.Uuid
-  clientKey  String?       @map("client_key") @db.VarChar(80)
-  kind       String        @db.VarChar(32)
-  label      String        @db.VarChar(80)
-  x          Decimal       @db.Decimal(6, 2)
-  y          Decimal       @db.Decimal(6, 2)
-  width      Decimal       @db.Decimal(6, 2)
-  height     Decimal       @db.Decimal(6, 2)
-  rotation   Decimal       @default(0) @db.Decimal(6, 2)
-  elevation  Int           @default(0) @db.SmallInt
-  bookable   Boolean       @default(false)
-  bookMode   VenueBookMode @default(TABLE) @map("book_mode")
-  seats      Int           @default(0)
-  soldSeats  Int           @default(0) @map("sold_seats")
-  priceMinor BigInt        @default(0) @map("price_minor")
-  currency   String        @default("RWF") @db.Char(3)
-  tierId     String?       @map("tier_id") @db.Uuid
-  perk       String?       @db.VarChar(200)
-  meta       Json          @default("{}")
-  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt  DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  layoutId    String        @map("layout_id") @db.Uuid
+  clientKey   String?       @map("client_key") @db.VarChar(80)
+  objectCode  String?       @map("object_code") @db.VarChar(40)
+  sectionName String?       @map("section_name") @db.VarChar(80)
+  kind        String        @db.VarChar(40)
+  shape       String        @default("round") @db.VarChar(24)
+  label       String        @db.VarChar(80)
+  x           Decimal       @db.Decimal(6, 2)
+  y           Decimal       @db.Decimal(6, 2)
+  width       Decimal       @db.Decimal(6, 2)
+  height      Decimal       @db.Decimal(6, 2)
+  rotation    Decimal       @default(0) @db.Decimal(6, 2)
+  elevation   Int           @default(0) @db.SmallInt
+  bookable    Boolean       @default(false)
+  bookMode    VenueBookMode @default(TABLE) @map("book_mode")
+  seats       Int           @default(0)
+  minSeats    Int           @default(1) @map("min_seats")
+  soldSeats   Int           @default(0) @map("sold_seats")
+  priceMinor  BigInt        @default(0) @map("price_minor")
+  currency    String        @default("RWF") @db.Char(3)
+  tierId      String?       @map("tier_id") @db.Uuid
+  perk        String?       @db.VarChar(200)
+  description String?       @db.VarChar(500)
+  isBlocked   Boolean       @default(false) @map("is_blocked")
+  isLocked    Boolean       @default(false) @map("is_locked")
+  layerIndex  Int           @default(0) @map("layer_index") @db.SmallInt
+  groupId     String?       @map("group_id") @db.VarChar(80)
+  meta        Json          @default("{}")
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   layout       VenueLayout      @relation(fields: [layoutId], references: [id], onDelete: Cascade)
   tier         EventTicketTier? @relation(fields: [tierId], references: [id], onDelete: SetNull)
+  seatNodes    VenueSeat[]
   ticketHolds  TicketHold[]
   ticketOrders TicketOrder[]
   ticketPasses TicketPass[]
 
   @@index([layoutId], map: "venue_layout_items_layout_idx")
   @@index([layoutId, bookable], map: "venue_layout_items_bookable_idx")
+  @@index([layoutId, sectionName], map: "venue_layout_items_section_idx")
   @@map("venue_layout_items")
+}
+
+/// Individual numbered seat inside a bookable table, seating row, or VIP section.
+model VenueSeat {
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId     String          @map("event_id") @db.Uuid
+  layoutId    String          @map("layout_id") @db.Uuid
+  venueItemId String          @map("venue_item_id") @db.Uuid
+  seatCode    String          @map("seat_code") @db.VarChar(48)
+  seatNumber  Int             @map("seat_number")
+  label       String          @db.VarChar(60)
+  rowLabel    String?         @map("row_label") @db.VarChar(40)
+  sectionName String?         @map("section_name") @db.VarChar(80)
+  x           Decimal         @default(0) @db.Decimal(6, 2)
+  y           Decimal         @default(0) @db.Decimal(6, 2)
+  tierId      String?         @map("tier_id") @db.Uuid
+  priceMinor  BigInt?         @map("price_minor")
+  status      VenueSeatStatus @default(AVAILABLE)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  event     Event            @relation(fields: [eventId], references: [eventId], onDelete: Cascade)
+  layout    VenueLayout      @relation(fields: [layoutId], references: [id], onDelete: Cascade)
+  venueItem VenueLayoutItem  @relation(fields: [venueItemId], references: [id], onDelete: Cascade)
+  tier      EventTicketTier? @relation(fields: [tierId], references: [id], onDelete: SetNull)
+  passes    TicketPass[]
+
+  @@unique([venueItemId, seatNumber], map: "venue_seats_item_number_key")
+  @@unique([eventId, seatCode], map: "venue_seats_event_code_key")
+  @@index([eventId, status], map: "venue_seats_event_status_idx")
+  @@index([venueItemId, status], map: "venue_seats_item_status_idx")
+  @@map("venue_seats")
 }
 
 model SavedVenueTemplate {
@@ -2690,8 +2770,11 @@ model SavedVenueTemplate {
   ownerId        String   @map("owner_id") @db.Uuid
   organisationId String?  @map("organisation_id") @db.Uuid
   name           String   @db.VarChar(120)
+  category       String   @default("general") @db.VarChar(40)
+  description    String?  @db.VarChar(400)
   templateId     String   @default("blank") @map("template_id") @db.VarChar(40)
   aspectRatio    Decimal  @default(1.05) @map("aspect_ratio") @db.Decimal(5, 2)
+  totalCapacity  Int      @default(0) @map("total_capacity")
   items          Json     @default("[]")
   layoutMeta     Json     @default("{}") @map("layout_meta")
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -2702,6 +2785,7 @@ model SavedVenueTemplate {
 
   @@index([ownerId, updatedAt], map: "saved_venue_templates_owner_idx")
   @@index([organisationId, updatedAt], map: "saved_venue_templates_org_idx")
+  @@index([ownerId, category], map: "saved_venue_templates_category_idx")
   @@map("saved_venue_templates")
 }
 
@@ -2711,6 +2795,7 @@ model TicketHold {
   userId      String    @map("user_id") @db.Uuid
   tierId      String?   @map("tier_id") @db.Uuid
   venueItemId String?   @map("venue_item_id") @db.Uuid
+  seatIds     String[]  @default([]) @map("seat_ids")
   quantity    Int
   expiresAt   DateTime  @map("expires_at") @db.Timestamptz(6)
   orderId     String?   @map("order_id") @db.Uuid
@@ -2738,7 +2823,10 @@ model TicketOrder {
   tierId          String?           @map("tier_id") @db.Uuid
   tierName        String            @map("tier_name") @db.VarChar(80)
   venueItemId     String?           @map("venue_item_id") @db.Uuid
+  sectionName     String?           @map("section_name") @db.VarChar(80)
   tableLabel      String?           @map("table_label") @db.VarChar(80)
+  seatIds         String[]          @default([]) @map("seat_ids")
+  seatLabels      Json              @default("[]") @map("seat_labels")
   quantity        Int
   unitPriceMinor  BigInt            @map("unit_price_minor")
   totalPriceMinor BigInt            @map("total_price_minor")
@@ -2751,6 +2839,8 @@ model TicketOrder {
   status          TicketOrderStatus @default(PENDING_PAYMENT)
   expiresAt       DateTime?         @map("expires_at") @db.Timestamptz(6)
   paidAt          DateTime?         @map("paid_at") @db.Timestamptz(6)
+  refundedAt      DateTime?         @map("refunded_at") @db.Timestamptz(6)
+  refundReason    String?           @map("refund_reason") @db.VarChar(300)
   createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -2776,7 +2866,11 @@ model TicketPass {
   tierId         String?          @map("tier_id") @db.Uuid
   tierName       String           @map("tier_name") @db.VarChar(80)
   venueItemId    String?          @map("venue_item_id") @db.Uuid
+  sectionName    String?          @map("section_name") @db.VarChar(80)
   tableLabel     String?          @map("table_label") @db.VarChar(80)
+  tableNumber    String?          @map("table_number") @db.VarChar(40)
+  seatId         String?          @map("seat_id") @db.Uuid
+  seatLabel      String?          @map("seat_label") @db.VarChar(60)
   ticketCode     String           @unique @map("ticket_code") @db.VarChar(40)
   qrPayload      String           @map("qr_payload") @db.Text
   keyVersion     Int              @default(1) @map("key_version") @db.SmallInt
@@ -2798,14 +2892,36 @@ model TicketPass {
   user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   tier        EventTicketTier?   @relation(fields: [tierId], references: [id], onDelete: SetNull)
   venueItem   VenueLayoutItem?   @relation(fields: [venueItemId], references: [id], onDelete: SetNull)
+  venueSeat   VenueSeat?         @relation(fields: [seatId], references: [id], onDelete: SetNull)
   lastGate    EventGate?         @relation("PassLastGate", fields: [lastGateId], references: [id], onDelete: SetNull)
   checkInLogs TicketCheckInLog[]
 
   @@index([eventId, status, createdAt], map: "ticket_passes_event_status_idx")
   @@index([userId, createdAt], map: "ticket_passes_user_created_idx")
   @@index([orderId], map: "ticket_passes_order_idx")
+  @@index([seatId], map: "ticket_passes_seat_idx")
   @@index([lastGateId], map: "ticket_passes_last_gate_idx")
   @@map("ticket_passes")
+}
+
+/// Immutable audit history for venue holds, bookings, cancellations, refunds, seat blocks, and layout versions.
+model VenueBookingAuditLog {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId     String   @map("event_id") @db.Uuid
+  orderId     String?  @map("order_id") @db.Uuid
+  passId      String?  @map("pass_id") @db.Uuid
+  venueItemId String?  @map("venue_item_id") @db.Uuid
+  seatIds     String[] @default([]) @map("seat_ids")
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String   @db.VarChar(48)
+  details     Json     @default("{}")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  event Event @relation(fields: [eventId], references: [eventId], onDelete: Cascade)
+
+  @@index([eventId, createdAt], map: "venue_booking_audit_logs_event_created_idx")
+  @@index([orderId], map: "venue_booking_audit_logs_order_idx")
+  @@map("venue_booking_audit_logs")
 }
 
 // ---------- Multi-Gate Door Check-In & Scoped Gate Staff ----------
