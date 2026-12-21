@@ -208,6 +208,14 @@ export class StorageService {
     this.validateChatFile(file);
     const ext = extname(file.filename).toLowerCase() || extensionForMime(file.mimetype);
     const key = `chat/${conversationId}/${messageId}/${randomUUID()}${ext}`;
+    if (this.isCloudinaryConfigured()) {
+      const resourceType: "image" | "video" | "raw" = file.mimetype.startsWith("image/")
+        ? "image"
+        : file.mimetype.startsWith("video/") || file.mimetype.startsWith("audio/")
+          ? "video"
+          : "raw";
+      return this.uploadToCloudinary(key, file.data, file.mimetype, resourceType);
+    }
     const response = await this.request("PUT", key, file.data, file.mimetype);
     if (!response.ok) {
       throw new Error(`Object storage upload failed with status ${response.status}`);
@@ -216,6 +224,18 @@ export class StorageService {
   }
 
   async getPrivateObject(key: string): Promise<{ data: Buffer; contentType: string } | null> {
+    if (this.isCloudinaryUrl(key)) {
+      const response = await fetch(key, {
+        method: "GET",
+        signal: AbortSignal.timeout(StorageService.UPLOAD_ATTEMPT_TIMEOUT_MS),
+      });
+      if (response.status === 404) return null;
+      if (!response.ok) {
+        throw new Error(`Cloudinary private object download failed with status ${response.status}`);
+      }
+      const contentType = response.headers.get("content-type") ?? "application/octet-stream";
+      return { data: Buffer.from(await response.arrayBuffer()), contentType };
+    }
     const storageKey = key.startsWith("http://") || key.startsWith("https://")
       ? this.getStorageKeyFromPublicUrl(key)
       : key.replace(/^\/+/, "");
@@ -246,28 +266,34 @@ export class StorageService {
     purpose: string,
     file: { mimetype: string; data: Buffer; filename: string },
   ): Promise<string> {
-    const allowed = [
-      "image/jpeg",
-      "image/png",
-      "image/webp",
-      "application/pdf",
-    ];
-    if (!allowed.includes(file.mimetype)) {
+    const isAllowedImage = ALLOWED_IMAGE_MIMES.includes(
+      file.mimetype as (typeof ALLOWED_IMAGE_MIMES)[number],
+    );
+    const isPdf = file.mimetype === "application/pdf";
+    if (!isAllowedImage && !isPdf) {
       throw AppError.validation({
-        file: ["Choose a JPEG, PNG, WebP or PDF file"],
+        file: ["Choose a JPEG, PNG, WebP, HEIC, or PDF file"],
       });
-    }
-    if (file.mimetype.startsWith("image/")) {
-      this.validateImage(file, "file");
     }
     if (file.data.length > 10 * 1024 * 1024) {
       throw AppError.validation({
         file: ["Document size exceeds the 10MB limit"],
       });
     }
+    if (isAllowedImage) {
+      this.validateImage(file, "file", 10 * 1024 * 1024);
+    }
     const ext =
       extname(file.filename).toLowerCase() || extensionForMime(file.mimetype);
     const key = `private/${purpose.toLowerCase()}/${userId}/${randomUUID()}${ext}`;
+    if (this.isCloudinaryConfigured()) {
+      return this.uploadToCloudinary(
+        key,
+        file.data,
+        file.mimetype,
+        isPdf ? "raw" : "image",
+      );
+    }
     const response = await this.request("PUT", key, file.data, file.mimetype);
     if (!response.ok) {
       throw new Error(
@@ -396,7 +422,7 @@ export class StorageService {
       key: string,
       data: Buffer,
       contentType: string,
-      resourceType: "image" | "video" = "image",
+      resourceType: "image" | "video" | "raw" = "image",
       deliverAsJpeg = false,
     ): Promise<string> {
       const cloudName = this.env.CLOUDINARY_CLOUD_NAME!;
@@ -474,7 +500,7 @@ export class StorageService {
     }
 
   private async deleteCloudinaryFile(url: string): Promise<void> {
-      const match = url.match(/\/(image|video)\/upload\/(?:f_jpg,q_auto\/)?(?:v\d+\/)?(.+?)(?:\.[a-zA-Z0-9]+)?$/);
+      const match = url.match(/\/(image|video|raw)\/upload\/(?:f_jpg,q_auto\/)?(?:v\d+\/)?(.+?)(?:\.[a-zA-Z0-9]+)?$/);
       if (!match?.[1]) return;
 
       const cloudName = this.env.CLOUDINARY_CLOUD_NAME;
