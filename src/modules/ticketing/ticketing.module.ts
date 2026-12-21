@@ -25,6 +25,7 @@ import { BannerThemeService } from "./infrastructure/banner-theme.service.js";
 import { GateCheckInRepository } from "./infrastructure/gate-checkin.repository.js";
 import { ScannerStaffRepository } from "./infrastructure/scanner-staff.repository.js";
 import { TicketingRepository } from "./infrastructure/ticketing.repository.js";
+import { VenueRealtimeGateway } from "./infrastructure/venue-realtime.gateway.js";
 
 @Module({
   // The payments module owns provider gateways & webhooks; ticketing never talks
@@ -36,6 +37,7 @@ import { TicketingRepository } from "./infrastructure/ticketing.repository.js";
     TicketingRepository,
     GateCheckInRepository,
     ScannerStaffRepository,
+    VenueRealtimeGateway,
     BannerThemeService,
     TicketingConfigService,
     VenueLayoutService,
@@ -59,6 +61,7 @@ import { TicketingRepository } from "./infrastructure/ticketing.repository.js";
     GateCheckInService,
     ScannerStaffService,
     TicketPdfService,
+    VenueRealtimeGateway,
   ],
 })
 export class TicketingModule {}

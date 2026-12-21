@@ -3,6 +3,7 @@ import { Injectable } from "@nestjs/common";
 import { Clock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
 import type {
+  EventSeatingMode,
   EventTicketingConfig,
   TicketingMode,
 } from "../domain/ticketing.js";
@@ -53,6 +54,7 @@ export class TicketingConfigService {
       id: event.eventId,
       eventId: event.eventId,
       mode: hasExternalLink ? "EXTERNAL" : "IN_APP",
+      seatingMode: "STANDARD",
       rsvpEnabled: !event.isPaid,
       currency: event.currency,
       tiers: [
@@ -60,6 +62,7 @@ export class TicketingConfigService {
           id: event.isPaid ? "general" : "free-rsvp",
           eventId: event.eventId,
           name: event.isPaid ? "General Admission" : "General RSVP",
+          category: "REGULAR",
           description: event.isPaid
             ? "Standard entry to the event"
             : "Free spot reservation with digital QR pass",
@@ -70,6 +73,7 @@ export class TicketingConfigService {
           perOrderMax: event.isPaid ? 10 : 1,
           position: 0,
           isActive: true,
+          salesStartAt: null,
           salesEndAt: null,
           createdAt: now,
           updatedAt: now,
@@ -87,6 +91,7 @@ export class TicketingConfigService {
     eventId: string,
     input: {
       mode: TicketingMode;
+      seatingMode?: EventSeatingMode;
       rsvpEnabled: boolean;
       currency: string;
       tiers: readonly UpsertTierInput[];

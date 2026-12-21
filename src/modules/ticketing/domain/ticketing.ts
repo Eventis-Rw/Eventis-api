@@ -10,6 +10,16 @@ import { randomBytes } from "node:crypto";
 import type { VenueBookMode } from "./venue-layout.js";
 
 export type TicketingMode = "IN_APP" | "EXTERNAL";
+export type EventSeatingMode = "STANDARD" | "RESERVED" | "MIXED";
+export type TicketTierCategory =
+  | "EARLY_BIRD"
+  | "REGULAR"
+  | "VIP"
+  | "VVIP"
+  | "STUDENT"
+  | "CORPORATE"
+  | "GROUP"
+  | "CUSTOM";
 export type TicketOrderStatus =
   | "PENDING_PAYMENT"
   | "CONFIRMED"
@@ -28,6 +38,7 @@ export interface EventTicketingConfig {
   readonly id: string;
   readonly eventId: string;
   readonly mode: TicketingMode;
+  readonly seatingMode: EventSeatingMode;
   readonly rsvpEnabled: boolean;
   readonly currency: string;
   readonly tiers: readonly EventTicketTier[];
@@ -39,6 +50,7 @@ export interface EventTicketTier {
   readonly id: string;
   readonly eventId: string;
   readonly name: string;
+  readonly category: TicketTierCategory;
   readonly description: string | null;
   readonly priceMinor: bigint;
   readonly currency: string;
@@ -47,6 +59,7 @@ export interface EventTicketTier {
   readonly perOrderMax: number;
   readonly position: number;
   readonly isActive: boolean;
+  readonly salesStartAt: Date | null;
   readonly salesEndAt: Date | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -58,6 +71,7 @@ export interface TicketHold {
   readonly userId: string;
   readonly tierId: string | null;
   readonly venueItemId: string | null;
+  readonly seatIds: readonly string[];
   readonly quantity: number;
   readonly expiresAt: Date;
   readonly orderId: string | null;
@@ -73,7 +87,10 @@ export interface TicketOrder {
   readonly tierId: string | null;
   readonly tierName: string;
   readonly venueItemId: string | null;
+  readonly sectionName: string | null;
   readonly tableLabel: string | null;
+  readonly seatIds: readonly string[];
+  readonly seatLabels: readonly string[];
   readonly quantity: number;
   readonly unitPriceMinor: bigint;
   readonly totalPriceMinor: bigint;
@@ -86,6 +103,8 @@ export interface TicketOrder {
   readonly status: TicketOrderStatus;
   readonly expiresAt: Date | null;
   readonly paidAt: Date | null;
+  readonly refundedAt: Date | null;
+  readonly refundReason: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -98,7 +117,11 @@ export interface TicketPass {
   readonly tierId: string | null;
   readonly tierName: string;
   readonly venueItemId: string | null;
+  readonly sectionName: string | null;
   readonly tableLabel: string | null;
+  readonly tableNumber: string | null;
+  readonly seatId: string | null;
+  readonly seatLabel: string | null;
   readonly ticketCode: string;
   readonly qrPayload: string;
   readonly keyVersion: number;
@@ -180,12 +203,33 @@ export function calculateOrderPricing(input: {
     priceMinor: bigint;
     bookMode: VenueBookMode;
     seats: number;
+    minSeats?: number;
   } | null;
+  seatUnitPricesMinor?: readonly bigint[];
 }): OrderPricingResult {
   const qty = Math.max(1, input.quantity);
 
+  if (input.seatUnitPricesMinor && input.seatUnitPricesMinor.length > 0) {
+    let total = 0n;
+    for (const p of input.seatUnitPricesMinor) {
+      total += p;
+    }
+    const count = input.seatUnitPricesMinor.length;
+    const avgUnit = count > 0 ? total / BigInt(count) : 0n;
+    const isTableLock =
+      input.venueItem?.bookMode === "TABLE" ||
+      input.venueItem?.bookMode === "VARIABLE";
+    return {
+      unitPriceMinor: avgUnit,
+      totalPriceMinor: total,
+      passCount: count,
+      inventoryUnits: isTableLock ? Math.max(count, input.venueItem!.seats) : count,
+      isFree: total === 0n,
+    };
+  }
+
   if (input.venueItem) {
-    const { priceMinor, bookMode, seats } = input.venueItem;
+    const { priceMinor, bookMode, seats, minSeats = 1 } = input.venueItem;
     if (bookMode === "TABLE") {
       // Whole table sells as one unit at priceMinor; buyer may name up to `seats` guests.
       const passCount = Math.min(Math.max(1, qty), Math.max(1, seats));
@@ -195,6 +239,22 @@ export function calculateOrderPricing(input: {
         passCount,
         inventoryUnits: Math.max(1, seats),
         isFree: priceMinor === 0n,
+      };
+    }
+    if (bookMode === "VARIABLE") {
+      // Variable-occupancy booking: buyer selects `minSeats..seats` guests, pays per guest,
+      // and reserves the entire table/booth so no stranger is seated at the same table.
+      const clampedQty = Math.min(
+        Math.max(Math.max(1, minSeats), qty),
+        Math.max(1, seats),
+      );
+      const totalPriceMinor = priceMinor * BigInt(clampedQty);
+      return {
+        unitPriceMinor: priceMinor,
+        totalPriceMinor,
+        passCount: clampedQty,
+        inventoryUnits: Math.max(1, seats),
+        isFree: totalPriceMinor === 0n,
       };
     }
     const totalPriceMinor = priceMinor * BigInt(qty);

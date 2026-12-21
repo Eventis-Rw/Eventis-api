@@ -6,6 +6,7 @@ import {
   Headers,
   HttpCode,
   Param,
+  Patch,
   Post,
   Put,
   Query,
@@ -40,6 +41,8 @@ import {
   toTicketPassWithEventWire,
   toTicketPaymentIntentWire,
   toTicketingConfigWire,
+  toVenueDashboardWire,
+  toVenueItemWire,
   toVenueLayoutWire,
 } from "../mappers/ticketing.mapper.js";
 
@@ -57,11 +60,23 @@ import {
 } from "./dto/ticketing.dto.js";
 import {
   createVenueTemplateDto,
+  duplicateVenueTemplateDto,
+  importVenueTemplateDto,
   listVenueTemplatesQueryDto,
+  refundOrderDto,
+  toggleVenueBlockDto,
+  updateVenueTemplateDto,
   upsertVenueLayoutDto,
+  venueDashboardQueryDto,
   type CreateVenueTemplateDto,
+  type DuplicateVenueTemplateDto,
+  type ImportVenueTemplateDto,
   type ListVenueTemplatesQueryDto,
+  type RefundOrderDto,
+  type ToggleVenueBlockDto,
+  type UpdateVenueTemplateDto,
   type UpsertVenueLayoutDto,
+  type VenueDashboardQueryDto,
 } from "./dto/venue-layout.dto.js";
 
 function requireUser(user: AuthenticatedUser | undefined): AuthenticatedUser {
@@ -153,6 +168,11 @@ export class TicketingController {
         result.layout,
         result.activeHoldsByItemId,
         result.summary,
+        {
+          pendingPaymentByItemId: result.pendingPaymentByItemId,
+          heldSeatIds: result.heldSeatIds,
+          pendingPaymentSeatIds: result.pendingPaymentSeatIds,
+        },
       ),
     };
   }
@@ -174,8 +194,84 @@ export class TicketingController {
         result.layout,
         result.activeHoldsByItemId,
         result.summary,
+        {
+          pendingPaymentByItemId: result.pendingPaymentByItemId,
+          heldSeatIds: result.heldSeatIds,
+          pendingPaymentSeatIds: result.pendingPaymentSeatIds,
+        },
       ),
     };
+  }
+
+  @Delete("events/:eventId/venue-layout")
+  @HttpCode(204)
+  async deleteVenueLayout(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param("eventId") eventId: string,
+  ): Promise<void> {
+    const me = requireUser(user);
+    await this.venueLayoutService.deleteForEvent(
+      { userId: me.userId, role: me.role, roles: me.roles },
+      eventId,
+    );
+  }
+
+  @Post("events/:eventId/venue-layout/import-template")
+  async importVenueTemplateToEvent(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param("eventId") eventId: string,
+    @Body(zodPipe(importVenueTemplateDto)) body: ImportVenueTemplateDto,
+  ) {
+    const me = requireUser(user);
+    const result = await this.venueLayoutService.importTemplateToEvent(
+      { userId: me.userId, role: me.role, roles: me.roles },
+      eventId,
+      body,
+    );
+    return {
+      venue_layout: toVenueLayoutWire(
+        result.layout,
+        result.activeHoldsByItemId,
+        result.summary,
+        {
+          pendingPaymentByItemId: result.pendingPaymentByItemId,
+          heldSeatIds: result.heldSeatIds,
+          pendingPaymentSeatIds: result.pendingPaymentSeatIds,
+        },
+      ),
+    };
+  }
+
+  @Patch("events/:eventId/venue-layout/items/:itemId/block")
+  async toggleVenueItemBlock(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param("eventId") eventId: string,
+    @Param("itemId") itemId: string,
+    @Body(zodPipe(toggleVenueBlockDto)) body: ToggleVenueBlockDto,
+  ) {
+    const me = requireUser(user);
+    const item = await this.venueLayoutService.toggleBlock(
+      { userId: me.userId, role: me.role, roles: me.roles },
+      eventId,
+      itemId,
+      body,
+    );
+    return { item: toVenueItemWire(item) };
+  }
+
+  @Get("events/:eventId/venue-dashboard")
+  async getVenueDashboard(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param("eventId") eventId: string,
+    @Query(zodPipe(venueDashboardQueryDto)) query: VenueDashboardQueryDto,
+  ) {
+    const me = requireUser(user);
+    const stats = await this.venueLayoutService.getDashboard(
+      { userId: me.userId, role: me.role, roles: me.roles },
+      eventId,
+      query,
+    );
+    return { dashboard: toVenueDashboardWire(stats) };
   }
 
   @Get("venues/templates")
@@ -186,7 +282,7 @@ export class TicketingController {
     const me = requireUser(user);
     const templates = await this.venueLayoutService.listTemplates(
       { userId: me.userId, role: me.role, roles: me.roles },
-      query.organisationId,
+      query,
     );
     return {
       templates: templates.map(toSavedVenueTemplateWire),
@@ -208,6 +304,53 @@ export class TicketingController {
     };
   }
 
+  @Patch("venues/templates/:templateId")
+  async updateVenueTemplate(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param("templateId") templateId: string,
+    @Body(zodPipe(updateVenueTemplateDto)) body: UpdateVenueTemplateDto,
+  ) {
+    const me = requireUser(user);
+    const template = await this.venueLayoutService.updateTemplate(
+      { userId: me.userId, role: me.role, roles: me.roles },
+      templateId,
+      body,
+    );
+    return {
+      template: toSavedVenueTemplateWire(template),
+    };
+  }
+
+  @Post("venues/templates/:templateId/duplicate")
+  async duplicateVenueTemplate(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param("templateId") templateId: string,
+    @Body(zodPipe(duplicateVenueTemplateDto)) body: DuplicateVenueTemplateDto,
+  ) {
+    const me = requireUser(user);
+    const template = await this.venueLayoutService.duplicateTemplate(
+      { userId: me.userId, role: me.role, roles: me.roles },
+      templateId,
+      body.name,
+    );
+    return {
+      template: toSavedVenueTemplateWire(template),
+    };
+  }
+
+  @Delete("venues/templates/:templateId")
+  @HttpCode(204)
+  async deleteVenueTemplate(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param("templateId") templateId: string,
+  ): Promise<void> {
+    const me = requireUser(user);
+    await this.venueLayoutService.deleteTemplate(
+      { userId: me.userId, role: me.role, roles: me.roles },
+      templateId,
+    );
+  }
+
   // ---------- Atomic Table / Seat Holds ----------
 
   @Post("events/:eventId/table-holds")
@@ -222,6 +365,7 @@ export class TicketingController {
       eventId,
       tableId: body.tableId,
       tierId: body.tierId,
+      seatIds: body.seatIds,
       quantity: body.quantity,
     });
     return { hold: toTicketHoldWire(hold) };
@@ -251,6 +395,9 @@ export class TicketingController {
       eventId: body.eventId,
       tierId: body.tierId,
       tableId: body.tableId,
+      sectionName: body.sectionName,
+      seatIds: body.seatIds,
+      seatLabels: body.seatLabels,
       holdId: body.holdId,
       quantity: body.quantity,
       attendeeName: body.attendeeName,
@@ -258,7 +405,7 @@ export class TicketingController {
       deliveryEmail: body.deliveryEmail,
       attendeePhone: body.attendeePhone,
       paymentMethod: body.paymentMethod,
-      idempotencyKey,
+      idempotencyKey: idempotencyKey ?? body.idempotencyKey,
     });
     return {
       order: toTicketOrderWire(result.order),
@@ -268,6 +415,23 @@ export class TicketingController {
         : null,
       message: result.message,
     };
+  }
+
+  @Post("events/:eventId/bookings/:orderId/refund")
+  async refundOrder(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param("eventId") eventId: string,
+    @Param("orderId") orderId: string,
+    @Body(zodPipe(refundOrderDto)) body: RefundOrderDto,
+  ) {
+    const me = requireUser(user);
+    const order = await this.checkoutService.refundOrder(
+      { userId: me.userId, role: me.role, roles: me.roles },
+      eventId,
+      orderId,
+      body.reason,
+    );
+    return { order: toTicketOrderWire(order) };
   }
 
   @Get("bookings/me")

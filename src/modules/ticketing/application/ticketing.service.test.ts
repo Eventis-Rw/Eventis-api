@@ -171,6 +171,32 @@ class InMemoryTicketingRepo {
     }
     return map;
   }
+  async getActiveVenueAvailabilityMeta(eventId: string, now: Date) {
+    const heldByItemId = await this.getActiveHoldsByVenueItem(eventId, now);
+    const pendingPaymentByItemId = new Map<string, number>();
+    const heldSeatIds = new Set<string>();
+    const pendingPaymentSeatIds = new Set<string>();
+    for (const o of this.orders.values()) {
+      if (o.eventId === eventId && o.status === "PENDING_PAYMENT") {
+        if (o.venueItemId) {
+          pendingPaymentByItemId.set(
+            o.venueItemId,
+            (pendingPaymentByItemId.get(o.venueItemId) ?? 0) + o.quantity,
+          );
+        }
+        for (const sid of o.seatIds) pendingPaymentSeatIds.add(sid);
+      }
+    }
+    for (const h of this.holds.values()) {
+      if (h.eventId === eventId && !h.releasedAt && h.expiresAt > now) {
+        for (const sid of h.seatIds) heldSeatIds.add(sid);
+      }
+    }
+    return { heldByItemId, pendingPaymentByItemId, heldSeatIds, pendingPaymentSeatIds };
+  }
+  async findVenueSeatsByIds() {
+    return [];
+  }
   async getActiveHoldsByTier(eventId: string, now: Date) {
     const map = new Map<string, number>();
     for (const h of this.holds.values()) {
@@ -199,7 +225,10 @@ class InMemoryTicketingRepo {
         id: existing?.id ?? randomUUID(),
         layoutId,
         clientKey: it.clientKey ?? existing?.clientKey ?? null,
+        objectCode: it.objectCode ?? existing?.objectCode ?? null,
+        sectionName: it.sectionName ?? existing?.sectionName ?? null,
         kind: it.kind,
+        shape: it.shape ?? existing?.shape ?? "round",
         label: it.label,
         x: it.x,
         y: it.y,
@@ -210,11 +239,17 @@ class InMemoryTicketingRepo {
         bookable: it.bookable,
         bookMode: it.bookMode,
         seats: it.bookable ? it.seats : 0,
+        minSeats: it.minSeats ?? 1,
         soldSeats: existing?.soldSeats ?? 0,
         priceMinor: it.bookable ? it.priceMinor : 0n,
         currency: it.currency,
         tierId: it.tierId ?? null,
         perk: it.perk ?? null,
+        description: it.description ?? null,
+        isBlocked: it.isBlocked ?? existing?.isBlocked ?? false,
+        isLocked: it.isLocked ?? false,
+        layerIndex: it.layerIndex ?? 0,
+        groupId: it.groupId ?? null,
         meta: it.meta ?? {},
       };
     });
@@ -264,6 +299,7 @@ class InMemoryTicketingRepo {
         userId: input.userId,
         tierId: item.tierId,
         venueItemId: item.id,
+        seatIds: [],
         quantity: needed,
         expiresAt: holdExpiresAt(input.now),
         orderId: null,
@@ -348,7 +384,10 @@ class InMemoryTicketingRepo {
       tierId: input.tierId,
       tierName: input.tierName,
       venueItemId: input.venueItemId,
+      sectionName: null,
       tableLabel: input.tableLabel,
+      seatIds: [],
+      seatLabels: [],
       quantity: input.passCount,
       unitPriceMinor: input.unitPriceMinor,
       totalPriceMinor: input.totalPriceMinor,
@@ -361,6 +400,8 @@ class InMemoryTicketingRepo {
       status: input.isFree ? "CONFIRMED" : "PENDING_PAYMENT",
       expiresAt: input.isFree ? null : (existingHold?.expiresAt ?? holdExpiresAt(input.now)),
       paidAt: input.isFree ? input.now : null,
+      refundedAt: null,
+      refundReason: null,
       createdAt: input.now,
       updatedAt: input.now,
     };
@@ -376,6 +417,7 @@ class InMemoryTicketingRepo {
           userId: input.userId,
           tierId: input.tierId,
           venueItemId: input.venueItemId,
+          seatIds: [],
           quantity: input.inventoryUnits,
           expiresAt: order.expiresAt!,
           orderId: order.id,
@@ -652,7 +694,11 @@ class InMemoryTicketingRepo {
         tierId: order.tierId,
         tierName: order.tierName,
         venueItemId: order.venueItemId,
+        sectionName: order.sectionName,
         tableLabel: order.tableLabel,
+        tableNumber: order.tableLabel,
+        seatId: null,
+        seatLabel: null,
         ticketCode: built.ticketCode,
         qrPayload: built.qrPayload,
         keyVersion: built.keyVersion,

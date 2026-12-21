@@ -1,5 +1,5 @@
 import { ERROR_CODES } from "@eventis/contracts";
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 
 import { Clock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
@@ -10,6 +10,7 @@ import {
   TicketingRepository,
   type UserEventAttendanceStats,
 } from "../infrastructure/ticketing.repository.js";
+import { VenueRealtimeGateway } from "../infrastructure/venue-realtime.gateway.js";
 
 import { assertEventManager, type TicketingActor } from "./event-access.helper.js";
 
@@ -38,6 +39,7 @@ export class TicketCheckInService {
     private readonly repo: TicketingRepository,
     private readonly clock: Clock,
     @Inject(ENV) private readonly env: Env,
+    @Optional() private readonly realtime?: VenueRealtimeGateway,
   ) {}
 
   getPublicSigningKey(): SigningPublicKeyInfo {
@@ -121,6 +123,17 @@ export class TicketCheckInService {
       now,
     });
 
+    if (result.outcome === "checked_in" && result.pass) {
+      this.realtime?.emitAvailabilityUpdated({
+        eventId,
+        reason: "checkin_updated",
+        venueItemId: result.pass.venueItemId,
+        seatIds: result.pass.seatId ? [result.pass.seatId] : [],
+        tierId: result.pass.tierId,
+        status: "checked_in",
+      });
+    }
+
     return {
       kind: result.outcome,
       pass: result.pass,
@@ -186,6 +199,17 @@ export class TicketCheckInService {
         ERROR_CODES.TICKET_REVOKED,
         "This ticket has been cancelled",
       );
+    }
+
+    if (result.outcome === "checked_in" && result.pass) {
+      this.realtime?.emitAvailabilityUpdated({
+        eventId: pass.eventId,
+        reason: "checkin_updated",
+        venueItemId: result.pass.venueItemId,
+        seatIds: result.pass.seatId ? [result.pass.seatId] : [],
+        tierId: result.pass.tierId,
+        status: "checked_in",
+      });
     }
 
     return {

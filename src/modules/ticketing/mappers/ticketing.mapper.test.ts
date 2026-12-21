@@ -25,7 +25,10 @@ describe("ticketing mappers", () => {
             id: "item-1",
             layoutId: "layout-1",
             clientKey: "vvip_1",
+            objectCode: "VVIP-1",
+            sectionName: "VVIP Balcony",
             kind: "vip_booth",
+            shape: "rectangle",
             label: "VVIP 1",
             x: 20,
             y: 35,
@@ -36,11 +39,17 @@ describe("ticketing mappers", () => {
             bookable: true,
             bookMode: "TABLE",
             seats: 6,
+            minSeats: 1,
             soldSeats: 0,
             priceMinor: 250000n,
             currency: "RWF",
             tierId: null,
             perk: "1 bottle included",
+            description: "Prime stage view",
+            isBlocked: false,
+            isLocked: false,
+            layerIndex: 1,
+            groupId: null,
             meta: { floor: 1 },
           },
         ],
@@ -53,6 +62,9 @@ describe("ticketing mappers", () => {
         availableTables: 0,
         totalSeats: 6,
         availableSeats: 0,
+        soldSeats: 0,
+        heldSeats: 6,
+        blockedSeats: 0,
         lowestPriceMinor: 250000n,
       },
     );
@@ -62,6 +74,7 @@ describe("ticketing mappers", () => {
     expect(layoutWire.items[0]?.held_seats).toBe(6);
     expect(layoutWire.items[0]?.available_seats).toBe(0);
     expect(layoutWire.items[0]?.is_sold_out).toBe(true);
+    expect(layoutWire.items[0]?.availability_status).toBe("temporarily_reserved");
     expect(layoutWire.summary.lowest_price_minor).toBe("250000");
 
     const orderWire = toTicketOrderWire({
@@ -72,7 +85,10 @@ describe("ticketing mappers", () => {
       tierId: null,
       tierName: "VVIP 1",
       venueItemId: "item-1",
+      sectionName: "VVIP Balcony",
       tableLabel: "VVIP 1",
+      seatIds: [],
+      seatLabels: ["Seat 1", "Seat 2"],
       quantity: 2,
       unitPriceMinor: 250000n,
       totalPriceMinor: 250000n,
@@ -85,12 +101,15 @@ describe("ticketing mappers", () => {
       status: "CONFIRMED",
       expiresAt: null,
       paidAt: now,
+      refundedAt: null,
+      refundReason: null,
       createdAt: now,
       updatedAt: now,
     });
     expect(orderWire.unit_price_minor).toBe("250000");
     expect(orderWire.total_price_minor).toBe("250000");
     expect(orderWire.status).toBe("confirmed");
+    expect(orderWire.section_name).toBe("VVIP Balcony");
 
     const passWire = toTicketPassWire({
       id: "pass-1",
@@ -100,7 +119,11 @@ describe("ticketing mappers", () => {
       tierId: null,
       tierName: "VVIP 1",
       venueItemId: "item-1",
+      sectionName: "VVIP Balcony",
       tableLabel: "VVIP 1",
+      tableNumber: "VVIP-1",
+      seatId: null,
+      seatLabel: "Seat 1",
       ticketCode: "EVT-1234-5678",
       qrPayload: "ev1.abc.def",
       keyVersion: 1,
@@ -117,6 +140,9 @@ describe("ticketing mappers", () => {
     });
     expect(passWire.unit_price_minor).toBe("250000");
     expect(passWire.status).toBe("issued");
+    expect(passWire.section_name).toBe("VVIP Balcony");
+    expect(passWire.table_number).toBe("VVIP-1");
+    expect(passWire.seat_label).toBe("Seat 1");
 
     const summaryWire = toGuestSummaryWire({
       totalIssued: 4,
