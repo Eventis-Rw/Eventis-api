@@ -16,6 +16,7 @@ export interface ParticipantResponse {
   role: string;
   status: string;
   isOnline?: boolean;
+  lastSeenAt?: string | null;
   joinedAt: string;
   lastReadAt: string | null;
   isArchived: boolean;

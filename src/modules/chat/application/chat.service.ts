@@ -169,11 +169,32 @@ export class ChatService {
   }
 
   registerRealtimeSocket(userId: string, socketId: string): void {
-    this.realtime.register(userId, socketId);
+    const becameOnline = this.realtime.register(userId, socketId);
+    if (becameOnline) {
+      void this.broadcastPresence(userId, true);
+    }
   }
 
   unregisterRealtimeSocket(socketId: string): void {
-    this.realtime.unregister(socketId);
+    const result = this.realtime.unregister(socketId);
+    if (result?.becameOffline) {
+      void this.broadcastPresence(result.userId, false);
+    }
+  }
+
+  private async broadcastPresence(userId: string, isOnline: boolean): Promise<void> {
+    if (typeof this.chat.findDirectEventisPeers !== "function") return;
+    try {
+      const peers = await this.chat.findDirectEventisPeers(userId);
+      if (!peers.length) return;
+      this.realtime.emitToUsers(peers, "chat:presence", {
+        userId,
+        isOnline,
+        lastSeenAt: this.realtime.lastSeenAt(userId),
+      });
+    } catch {
+      // Best-effort presence broadcast should never break socket lifecycle.
+    }
   }
 
   async syncContacts(userId: string, contacts: ContactInput[]) {
@@ -2268,14 +2289,18 @@ export class ChatService {
     );
   }
 
-  private withPresence<T extends { participants: { userId: string }[] }>(
-    conversation: T,
-  ) {
+  private withPresence<
+    T extends { participants: { userId: string; lastReadAt?: string | null }[] },
+  >(conversation: T) {
     return {
       ...conversation,
       participants: conversation.participants.map((participant) => ({
         ...participant,
         isOnline: this.realtime.isOnline(participant.userId),
+        lastSeenAt:
+          this.realtime.lastSeenAt(participant.userId) ??
+          participant.lastReadAt ??
+          null,
       })),
     };
   }

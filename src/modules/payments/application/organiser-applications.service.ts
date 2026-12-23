@@ -212,7 +212,7 @@ export class OrganiserApplicationsService {
           const snapshot = payment.planSnapshot;
           if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) throw new Error("Invalid organiser payment plan snapshot");
           const durationDays = snapshot.durationDays;
-          const postQuota = snapshot.postQuota;
+          const postQuota = snapshot.postQuota ?? null;
           if (typeof durationDays !== "number" || (postQuota !== null && typeof postQuota !== "number")) throw new Error("Invalid organiser payment plan terms");
           await this.organisations.activateFromManualPayment(app.userId, payment.organiserPlanId, now, tx, {
             durationDays, postQuota, priceMinor: payment.amountMinor,
