@@ -53,6 +53,7 @@ export class LiveHostAccessService {
     return meetsAutomaticEligibility(
       {
         organisationVerified: snapshot.organisationVerified,
+        hasActiveOrganiserSubscription: snapshot.hasActiveOrganiserSubscription,
         phoneVerifiedAt: snapshot.phoneVerifiedAt,
         accountCreatedAt: snapshot.accountCreatedAt,
         publishedEventsCount: snapshot.publishedEventsCount,
@@ -63,6 +64,7 @@ export class LiveHostAccessService {
   }
 
   async state(userId: string): Promise<HostAccessState> {
+    const openAccess = this.env.LIVE_OPEN_ACCESS;
     const [automatic, latest] = await Promise.all([
       this.automaticEligibility(userId),
       this.repo.findLatestForUser(userId),
@@ -70,6 +72,7 @@ export class LiveHostAccessService {
     const { eligible, via } = resolveHostAccess(
       automatic,
       (latest?.status) ?? null,
+      openAccess,
     );
     const { canRequest, cooldownUntil } = canRequestHostAccess(
       automatic,
@@ -78,6 +81,7 @@ export class LiveHostAccessService {
         : null,
       this.clock.nowMs(),
       this.env.LIVE_HOST_REQUEST_COOLDOWN_HOURS,
+      openAccess,
     );
     return {
       eligible,
@@ -99,13 +103,13 @@ export class LiveHostAccessService {
 
   /** Used by LiveService.start() so the two eligibility checks can never disagree. */
   async assertEligible(userId: string): Promise<void> {
-    const { eligible } = await this.state(userId);
+    const { eligible, request } = await this.state(userId);
     if (!eligible) {
-      throw new AppError(
-        ERROR_CODES.LIVE_NOT_ELIGIBLE,
-        "Hosting requires a verified organisation or a verified account at least seven days old with a published event and 500 event views.",
-        403,
-      );
+      const message =
+        this.env.LIVE_OPEN_ACCESS && request?.status === "REVOKED"
+          ? "Your Live hosting access was revoked by an administrator."
+          : "Hosting requires a verified organisation or a verified account at least seven days old with a published event and 500 event views.";
+      throw new AppError(ERROR_CODES.LIVE_NOT_ELIGIBLE, message, 403);
     }
   }
 

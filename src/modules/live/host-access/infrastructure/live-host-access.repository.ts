@@ -14,6 +14,7 @@ export interface EligibilitySnapshot {
   readonly accountCreatedAt: Date;
   readonly phoneVerifiedAt: Date | null;
   readonly organisationVerified: boolean;
+  readonly hasActiveOrganiserSubscription: boolean;
   readonly publishedEventsCount: number;
   readonly totalEventViews: number;
 }
@@ -30,7 +31,8 @@ export class LiveHostAccessRepository {
   constructor(private readonly db: PrismaService) {}
 
   async eligibilitySnapshot(userId: string): Promise<EligibilitySnapshot | null> {
-    const [user, organisation, events] = await Promise.all([
+    const now = new Date();
+    const [user, organisation, activeSubscription, events] = await Promise.all([
       this.db.user.findUnique({
         where: { id: userId },
         select: {
@@ -45,6 +47,14 @@ export class LiveHostAccessRepository {
       }),
       this.db.organisation.findFirst({
         where: { ownerId: userId, verificationStatus: "VERIFIED", deletedAt: null },
+        select: { id: true },
+      }),
+      this.db.organiserSubscription.findFirst({
+        where: {
+          userId,
+          status: "ACTIVE",
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
         select: { id: true },
       }),
       this.db.event.aggregate({
@@ -62,6 +72,7 @@ export class LiveHostAccessRepository {
       accountCreatedAt: user.createdAt,
       phoneVerifiedAt: user.phoneVerifiedAt,
       organisationVerified: Boolean(organisation),
+      hasActiveOrganiserSubscription: Boolean(activeSubscription),
       publishedEventsCount: events._count,
       totalEventViews: events._sum.viewsCount ?? 0,
     };

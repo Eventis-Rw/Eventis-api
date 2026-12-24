@@ -36,12 +36,29 @@ export class LiveCoinsService {
     @Inject(ENV) private readonly env: Env,
   ) {}
 
+  private async readFeatureFlags(): Promise<{
+    coinsEnabled: boolean;
+    giftsEnabled: boolean;
+    liveEnabled: boolean;
+  }> {
+    if (typeof this.repo.getFeatureFlags !== "function") {
+      return { coinsEnabled: true, giftsEnabled: true, liveEnabled: true };
+    }
+    return this.repo.getFeatureFlags();
+  }
+
+  async getFeatureFlags(): Promise<{ coinsEnabled: boolean; giftsEnabled: boolean; liveEnabled: boolean }> {
+    return this.readFeatureFlags();
+  }
+
   get purchaseEnabled(): boolean {
     return this.env.LIVE_COINS_PURCHASE_ENABLED;
   }
 
   async packages() {
-    return { purchaseEnabled: this.purchaseEnabled, items: await this.repo.listActivePackages() };
+    const flags = await this.readFeatureFlags();
+    const purchaseEnabled = flags.coinsEnabled && this.env.LIVE_COINS_PURCHASE_ENABLED;
+    return { purchaseEnabled, coinsEnabled: flags.coinsEnabled, items: await this.repo.listActivePackages() };
   }
 
   gifts() {
@@ -56,6 +73,14 @@ export class LiveCoinsService {
     senderId: string,
     input: { giftId: string; recipientUserId: string; liveRoomId: string; clientTransactionId: string },
   ): Promise<{ senderBalance: string; recipientBalance: string }> {
+    const flags = await this.readFeatureFlags();
+    if (!flags.giftsEnabled) {
+      throw new AppError(
+        ERROR_CODES.LIVE_PURCHASES_UNAVAILABLE,
+        "Virtual gifting is currently disabled.",
+        503,
+      );
+    }
     if (input.recipientUserId === senderId) {
       throw AppError.validation({
         recipient_user_id: ["You can't send a gift to yourself"],
@@ -262,10 +287,11 @@ export class LiveCoinsService {
     input: CheckoutInput,
     idempotencyKeyHeader: string | undefined,
   ): Promise<PurchaseResponse> {
-    if (!this.purchaseEnabled) {
+    const flags = await this.readFeatureFlags();
+    if (!flags.coinsEnabled || !this.purchaseEnabled) {
       throw new AppError(
         ERROR_CODES.LIVE_PURCHASES_UNAVAILABLE,
-        "Coin purchases aren't available yet.",
+        "Coin purchases are currently disabled.",
         503,
       );
     }

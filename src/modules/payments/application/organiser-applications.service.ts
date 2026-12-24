@@ -59,7 +59,20 @@ export class OrganiserApplicationsService {
       if (user.accountType === "POSTER") throw AppError.conflict(ERROR_CODES.VALIDATION_FAILED, "You already have organiser access.");
       const open = await tx.organiserApplication.findFirst({
         where: { userId, status: { in: ["PENDING_PAYMENT", "IN_REVIEW"] } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       });
+      if (open?.status === "PENDING_PAYMENT") {
+        return tx.organiserApplication.update({
+          where: { id: open.id },
+          data: {
+            name: input.name,
+            description: input.description,
+            activities: input.activities,
+            location: input.location,
+            website: input.website ?? null,
+          },
+        });
+      }
       if (open) throw AppError.conflict(ERROR_CODES.VALIDATION_FAILED, "You already have an organiser application in progress.");
       const pendingPayment = await tx.manualPaymentSubmission.findFirst({
         where: { userId, platform: "ORGANISER", status: { in: ["PENDING", "UNDER_REVIEW"] } },
@@ -96,6 +109,32 @@ export class OrganiserApplicationsService {
       );
     }
     return app;
+  }
+
+  async updatePending(userId: string, input: ApplicationInput) {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+      const pending = await tx.organiserApplication.findFirst({
+        where: { userId, status: "PENDING_PAYMENT" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      });
+      if (!pending) {
+        throw AppError.conflict(
+          ERROR_CODES.VALIDATION_FAILED,
+          "Application details can only be edited before payment is verified.",
+        );
+      }
+      return tx.organiserApplication.update({
+        where: { id: pending.id },
+        data: {
+          name: input.name,
+          description: input.description,
+          activities: input.activities,
+          location: input.location,
+          website: input.website ?? null,
+        },
+      });
+    });
   }
 
   async list(page: number, limit: number) {

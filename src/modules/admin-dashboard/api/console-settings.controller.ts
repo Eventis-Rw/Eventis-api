@@ -41,6 +41,11 @@ const settingsSchema = z
     displayName: z.string().trim().min(1).max(80),
     supportEmail: z.email().max(254).nullable(),
     announcement: z.string().trim().min(1).max(500).nullable(),
+    coinsEnabled: z.boolean().optional(),
+    giftsEnabled: z.boolean().optional(),
+    liveEnabled: z.boolean().optional(),
+    storiesEnabled: z.boolean().optional(),
+    maintenanceMode: z.boolean().optional(),
     revision: z.number().int().nonnegative(),
   })
   .strict();

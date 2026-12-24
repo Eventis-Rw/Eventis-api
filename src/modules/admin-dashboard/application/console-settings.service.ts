@@ -6,6 +6,11 @@ type Settings = {
   displayName: string;
   supportEmail: string | null;
   announcement: string | null;
+  coinsEnabled?: boolean | undefined;
+  giftsEnabled?: boolean | undefined;
+  liveEnabled?: boolean | undefined;
+  storiesEnabled?: boolean | undefined;
+  maintenanceMode?: boolean | undefined;
   revision: number;
 };
 
@@ -16,9 +21,26 @@ export class ConsoleSettingsService {
   constructor(private readonly settings: ConsoleSettingsRepository) {}
 
   async publicSettings() {
-    const { displayName, supportEmail, announcement } =
-      await this.settings.read();
-    return { displayName, supportEmail, announcement };
+    const {
+      displayName,
+      supportEmail,
+      announcement,
+      coinsEnabled,
+      giftsEnabled,
+      liveEnabled,
+      storiesEnabled,
+      maintenanceMode,
+    } = await this.settings.read();
+    return {
+      displayName,
+      supportEmail,
+      announcement,
+      coinsEnabled,
+      giftsEnabled,
+      liveEnabled,
+      storiesEnabled,
+      maintenanceMode,
+    };
   }
 
   read() {
