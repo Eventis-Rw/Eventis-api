@@ -12,11 +12,14 @@ import {
 import { z } from "zod";
 
 import { CurrentUser } from "../../common/decorators/current-user.decorator.js";
+import { ConsoleAccess, Roles } from "../../common/decorators/roles.decorator.js";
+import { AppError } from "../../common/errors/app-error.js";
 import {
   AuthGuard,
   Public,
   type AuthenticatedUser,
 } from "../../common/guards/auth.guard.js";
+import { RolesGuard } from "../../common/guards/roles.guard.js";
 import { zodPipe } from "../../common/pipes/zod-validation.pipe.js";
 import { IdentityModule } from "../identity/index.js";
 import { PlatformModule } from "../platform/index.js";
@@ -37,6 +40,9 @@ const topicSchema = z.object({
 @UseGuards(AuthGuard)
 export class LiveController {
   constructor(private readonly live: LiveService) {}
+  @Get("config") @Public() config() {
+    return this.live.getConfig();
+  }
   @Get("rooms") @Public() list() {
     return this.live.list();
   }
@@ -106,9 +112,34 @@ export class LiveController {
     return this.live.stage(id, user.userId, body.identity, body.action);
   }
 }
+@Controller({ path: "admin/live/rooms", version: "1" })
+@UseGuards(AuthGuard, RolesGuard)
+@Roles("admin")
+export class AdminLiveRoomsController {
+  constructor(private readonly live: LiveService) {}
+
+  @ConsoleAccess("live:rooms:manage")
+  @Get()
+  list() {
+    return this.live.listAdminRooms();
+  }
+
+  @ConsoleAccess("live:rooms:manage")
+  @Delete(":id")
+  forceEnd(
+    @Param("id") id: string,
+    @Body(zodPipe(z.object({ reason: z.string().trim().min(1).max(500).default("Ended by administrator") }).optional()))
+    body: { reason: string } | undefined,
+    @CurrentUser() actor: AuthenticatedUser | undefined,
+  ) {
+    if (!actor) throw AppError.unauthenticated();
+    return this.live.forceEndRoom(id, actor.userId, body?.reason ?? "Ended by administrator");
+  }
+}
+
 @Module({
   imports: [IdentityModule, PlatformModule, HostAccessModule, LiveDirectoryModule, LiveCoinsModule],
-  controllers: [LiveController],
-  providers: [LiveService],
+  controllers: [LiveController, AdminLiveRoomsController],
+  providers: [LiveService, RolesGuard],
 })
 export class LiveModule {}

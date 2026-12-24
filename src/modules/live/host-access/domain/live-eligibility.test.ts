@@ -39,6 +39,22 @@ describe("meetsAutomaticEligibility", () => {
     ).toBe(true);
   });
 
+  it("is eligible with an active paid organiser subscription regardless of anything else", () => {
+    expect(
+      meetsAutomaticEligibility(
+        baseInput({
+          organisationVerified: false,
+          hasActiveOrganiserSubscription: true,
+          phoneVerifiedAt: null,
+          accountCreatedAt: new Date(NOW),
+          publishedEventsCount: 0,
+          totalEventViews: 0,
+        }),
+        NOW,
+      ),
+    ).toBe(true);
+  });
+
   it("is eligible with a 7-day-old verified account, a published event, and 500+ views", () => {
     expect(meetsAutomaticEligibility(baseInput(), NOW)).toBe(true);
   });
@@ -100,9 +116,30 @@ describe("resolveHostAccess", () => {
   it("revoked but still automatically eligible: stays eligible via automatic", () => {
     expect(resolveHostAccess(true, "REVOKED")).toEqual({ eligible: true, via: "automatic" });
   });
+
+  it("openAccess allows any active user unless explicitly revoked by an admin", () => {
+    expect(resolveHostAccess(false, null, true)).toEqual({ eligible: true, via: "automatic" });
+    expect(resolveHostAccess(false, "PENDING", true)).toEqual({ eligible: true, via: "automatic" });
+    expect(resolveHostAccess(false, "REJECTED", true)).toEqual({ eligible: true, via: "automatic" });
+    expect(resolveHostAccess(false, "REVOKED", true)).toEqual({ eligible: false, via: null });
+    expect(resolveHostAccess(true, "REVOKED", true)).toEqual({ eligible: false, via: null });
+  });
 });
 
 describe("canRequestHostAccess", () => {
+  it("openAccess only lets revoked users submit a new request", () => {
+    expect(canRequestHostAccess(false, null, NOW, 24, true)).toEqual({
+      canRequest: false,
+      cooldownUntil: null,
+    });
+    expect(
+      canRequestHostAccess(false, { status: "REVOKED", reviewedAt: new Date(NOW) }, NOW, 24, true),
+    ).toEqual({
+      canRequest: true,
+      cooldownUntil: null,
+    });
+  });
+
   it("cannot request when already automatically eligible", () => {
     expect(canRequestHostAccess(true, null, NOW, 24)).toEqual({ canRequest: false, cooldownUntil: null });
   });

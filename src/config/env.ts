@@ -164,6 +164,16 @@ const envSchema = z
     LIVE_HOST_REQUEST_COOLDOWN_HOURS: z.coerce.number().int().min(0).default(24),
 
     /**
+     * When true (default), every active signed-in user can host Live (audio & video)
+     * immediately unless an admin explicitly revoked their host access. Set to "false"
+     * to require verified-organisation / 500-views / admin-approved eligibility.
+     */
+    LIVE_OPEN_ACCESS: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((value) => value === "true"),
+
+    /**
      * Gates creator cash-out (Paypack cash-out). Off until an admin-approval flow has been
      * tested; see docs/guides/paypack-integration.md §4.
      */

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
 import { z } from "zod";
 
 import { CurrentUser } from "../../../common/decorators/current-user.decorator.js";
@@ -36,6 +36,11 @@ export class OrganiserApplicationsController {
   @Get("me/organiser-application")
   async mine(@CurrentUser() user: AuthenticatedUser | undefined) {
     return { application: await this.applications.mine(actor(user)) };
+  }
+
+  @Patch("me/organiser-application")
+  async updateMine(@CurrentUser() user: AuthenticatedUser | undefined, @Body(zodPipe(application)) body: z.infer<typeof application>) {
+    return { application: await this.applications.updatePending(actor(user), body) };
   }
 
   @Post("organiser-applications")

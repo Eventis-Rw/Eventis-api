@@ -10,6 +10,11 @@ type GlobalSettings = {
   displayName: string;
   supportEmail: string | null;
   announcement: string | null;
+  coinsEnabled?: boolean | undefined;
+  giftsEnabled?: boolean | undefined;
+  liveEnabled?: boolean | undefined;
+  storiesEnabled?: boolean | undefined;
+  maintenanceMode?: boolean | undefined;
 };
 
 const global = { id: "global" };
@@ -27,22 +32,42 @@ export class ConsoleSettingsRepository {
   }
 
   save({ revision, ...settings }: GlobalSettings, actorId: string) {
+    const data: Prisma.EventisGlobalSettingsUpdateManyMutationInput = {
+      displayName: settings.displayName,
+      supportEmail: settings.supportEmail,
+      announcement: settings.announcement,
+      ...(settings.coinsEnabled !== undefined ? { coinsEnabled: settings.coinsEnabled } : {}),
+      ...(settings.giftsEnabled !== undefined ? { giftsEnabled: settings.giftsEnabled } : {}),
+      ...(settings.liveEnabled !== undefined ? { liveEnabled: settings.liveEnabled } : {}),
+      ...(settings.storiesEnabled !== undefined ? { storiesEnabled: settings.storiesEnabled } : {}),
+      ...(settings.maintenanceMode !== undefined ? { maintenanceMode: settings.maintenanceMode } : {}),
+      revision: { increment: 1 },
+    };
     return this.prisma.$transaction(async (tx) => {
+      const previous = await tx.eventisGlobalSettings.findUnique({ where: global });
       const { count } = await tx.eventisGlobalSettings.updateMany({
         where: { ...global, revision },
-        data: { ...settings, revision: { increment: 1 } },
+        data,
       });
       if (!count)
         throw conflict("Settings have changed. Reload and try again.");
+      const updated = await tx.eventisGlobalSettings.findUniqueOrThrow({ where: global });
       await this.audit(
         tx,
         actorId,
         "eventis.settings.update",
         "eventis_settings",
         null,
-        { revision: revision + 1 },
+        {
+          revision: updated.revision,
+          coinsEnabled: { from: previous?.coinsEnabled ?? false, to: updated.coinsEnabled },
+          giftsEnabled: { from: previous?.giftsEnabled ?? false, to: updated.giftsEnabled },
+          liveEnabled: { from: previous?.liveEnabled ?? true, to: updated.liveEnabled },
+          storiesEnabled: { from: previous?.storiesEnabled ?? true, to: updated.storiesEnabled },
+          maintenanceMode: { from: previous?.maintenanceMode ?? false, to: updated.maintenanceMode },
+        },
       );
-      return tx.eventisGlobalSettings.findUniqueOrThrow({ where: global });
+      return updated;
     });
   }
 

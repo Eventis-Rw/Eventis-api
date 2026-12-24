@@ -2416,11 +2416,16 @@ model ConsoleRole {
 }
 
 model EventisGlobalSettings {
-  id           String  @id @default("global")
-  displayName  String  @default("Eventis") @map("display_name") @db.VarChar(80)
-  supportEmail String? @map("support_email") @db.VarChar(254)
-  announcement String? @db.VarChar(500)
-  revision     Int     @default(0)
+  id              String  @id @default("global")
+  displayName     String  @default("Eventis") @map("display_name") @db.VarChar(80)
+  supportEmail    String? @map("support_email") @db.VarChar(254)
+  announcement    String? @db.VarChar(500)
+  coinsEnabled    Boolean @default(false) @map("coins_enabled")
+  giftsEnabled    Boolean @default(false) @map("gifts_enabled")
+  liveEnabled     Boolean @default(true) @map("live_enabled")
+  storiesEnabled  Boolean @default(true) @map("stories_enabled")
+  maintenanceMode Boolean @default(false) @map("maintenance_mode")
+  revision        Int     @default(0)
 
   @@map("eventis_global_settings")
 }

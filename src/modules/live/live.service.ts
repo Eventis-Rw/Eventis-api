@@ -56,6 +56,88 @@ export class LiveService {
   listing(room: Room): LiveListing | null {
     return this.directory.listing(room);
   }
+  async getConfig() {
+    const row = await this.db.eventisGlobalSettings.findUnique({
+      where: { id: "global" },
+      select: {
+        coinsEnabled: true,
+        giftsEnabled: true,
+        liveEnabled: true,
+        storiesEnabled: true,
+        maintenanceMode: true,
+      },
+    });
+    return {
+      coinsEnabled: row?.coinsEnabled ?? false,
+      giftsEnabled: row?.giftsEnabled ?? false,
+      liveEnabled: row?.liveEnabled ?? true,
+      storiesEnabled: row?.storiesEnabled ?? true,
+      maintenanceMode: row?.maintenanceMode ?? false,
+    };
+  }
+  async listAdminRooms() {
+    const config = await this.getConfig();
+    if (!this.configured()) {
+      return {
+        configured: false,
+        capacity: 5,
+        liveRooms: [],
+        activeGroupCallRooms: [],
+        config,
+      };
+    }
+    const result = await this.call<{ rooms?: Room[] }>("ListRooms");
+    const rawRooms = result.rooms ?? [];
+    const liveRooms = rawRooms
+      .map((r) => {
+        const listing = this.listing(r);
+        if (!listing) return null;
+        return {
+          id: listing.id,
+          title: listing.title,
+          mode: listing.mode,
+          host: listing.host,
+          startedAt: new Date(listing.startedAt).toISOString(),
+          endsAt: new Date(listing.endsAt).toISOString(),
+          participants: r.num_participants ?? 0,
+          viewers: Math.max(0, (r.num_participants ?? 0) - 1),
+          chatEnabled: listing.chatEnabled,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    const activeGroupCallRooms = rawRooms
+      .filter((r) => typeof r.name === "string" && GROUP_CALL_ROOM_RE.test(r.name))
+      .map((r) => ({
+        roomName: r.name,
+        mode: r.name.startsWith("ev1-v-") ? "video" : "voice",
+        participants: r.num_participants ?? 0,
+      }));
+    return {
+      configured: true,
+      capacity: 5,
+      liveRooms,
+      activeGroupCallRooms,
+      config,
+    };
+  }
+  async forceEndRoom(id: string, actorId: string, reason: string) {
+    if (!/^eventis-live-[0-9a-f-]{36}$/.test(id) && !GROUP_CALL_ROOM_RE.test(id)) {
+      throw AppError.validation({ id: ["Invalid live room identifier"] });
+    }
+    if (this.configured()) {
+      await this.call("DeleteRoom", { room: id }, id).catch(() => undefined);
+    }
+    await this.db.auditLog.create({
+      data: {
+        actorId,
+        actorRole: "admin",
+        action: "live.room.force_end",
+        subjectType: "LiveRoom",
+        changes: { roomId: id, reason },
+      },
+    });
+    return { ok: true, id };
+  }
   async list() {
     if (!this.configured())
       return {
@@ -65,7 +147,7 @@ export class LiveService {
         queueLength: 0,
         developmentAccess: false,
         durationMinutes: 30,
-        guests: 4,
+        guests: 0,
         broadcastingAvailable: false,
       };
     const result = await this.call<{ rooms?: Room[] }>("ListRooms");
@@ -87,7 +169,7 @@ export class LiveService {
       queueLength: 0,
       developmentAccess: false,
       durationMinutes: 30,
-      guests: 4,
+      guests: 0,
       broadcastingAvailable: true,
     };
   }
@@ -104,6 +186,10 @@ export class LiveService {
     userId: string,
     input: { title: string; mode: "video" | "voice"; chatEnabled: boolean },
   ) {
+    const config = await this.getConfig();
+    if (!config.liveEnabled) {
+      throw AppError.forbidden("Live streaming is currently disabled by an administrator.");
+    }
     const user = await this.actor(userId);
     await this.hostAccess.assertEligible(userId);
     const verified = await this.db.organisation.findFirst({
@@ -145,7 +231,7 @@ export class LiveService {
         name: id,
         emptyTimeout: 60,
         departureTimeout: 20,
-        maxParticipants: 500,
+        maxParticipants: 0,
         metadata: JSON.stringify(listing),
       });
     }
@@ -247,20 +333,6 @@ export class LiveService {
     if (!/^viewer-[0-9a-f-]{36}$/.test(identity))
       throw AppError.validation({ identity: ["Select a viewer"] });
     const allow = action === "accept" || action === "invite";
-    if (allow) {
-      const people = await this.call<{
-        participants?: {
-          identity: string;
-          permission?: { can_publish?: boolean };
-        }[];
-      }>("ListParticipants", { room: id }, id);
-      if (
-        (people.participants ?? []).filter(
-          (p) => p.identity.startsWith("viewer-") && p.permission?.can_publish,
-        ).length >= 4
-      )
-        throw AppError.forbidden("The guest stage is full.");
-    }
     if (action === "block") {
       room.blocked = [...new Set([...(room.blocked ?? []), identity.slice(7)])];
       await this.call(

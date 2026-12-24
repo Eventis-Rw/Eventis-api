@@ -66,6 +66,18 @@ export class LiveCoinsRepository {
   private packagesCache: { at: number; value: Promise<LiveCoinPackageRecord[]> } | null = null;
   private giftsCache: { at: number; value: Promise<LiveGiftRecord[]> } | null = null;
 
+  async getFeatureFlags(): Promise<{ coinsEnabled: boolean; giftsEnabled: boolean; liveEnabled: boolean }> {
+    const row = await this.db.eventisGlobalSettings.findUnique({
+      where: { id: "global" },
+      select: { coinsEnabled: true, giftsEnabled: true, liveEnabled: true },
+    });
+    return {
+      coinsEnabled: row?.coinsEnabled ?? false,
+      giftsEnabled: row?.giftsEnabled ?? false,
+      liveEnabled: row?.liveEnabled ?? true,
+    };
+  }
+
   listActivePackages(): Promise<LiveCoinPackageRecord[]> {
     const now = Date.now();
     if (!this.packagesCache || now - this.packagesCache.at > CATALOG_CACHE_TTL_MS) {

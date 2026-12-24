@@ -2,6 +2,7 @@ export type LiveHostRequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "REVOK
 
 export interface AutomaticEligibilityInput {
   readonly organisationVerified: boolean;
+  readonly hasActiveOrganiserSubscription?: boolean;
   readonly phoneVerifiedAt: Date | null;
   readonly accountCreatedAt: Date;
   readonly publishedEventsCount: number;
@@ -11,15 +12,15 @@ export interface AutomaticEligibilityInput {
 const SEVEN_DAYS_MS = 7 * 86_400_000;
 
 /**
- * The original automatic hosting rule, unchanged: a verified Organisation, or a
- * phone-verified account at least seven days old with a published event and
- * 500+ cumulative event views.
+ * Automatic hosting rule: a verified Organisation, any organiser with an active
+ * paid subscription, or a phone-verified account at least seven days old with a
+ * published event and 500+ cumulative event views.
  */
 export function meetsAutomaticEligibility(
   input: AutomaticEligibilityInput,
   nowMs: number,
 ): boolean {
-  if (input.organisationVerified) return true;
+  if (input.organisationVerified || input.hasActiveOrganiserSubscription) return true;
   return Boolean(
     input.phoneVerifiedAt &&
       input.accountCreatedAt.getTime() + SEVEN_DAYS_MS <= nowMs &&
@@ -41,7 +42,14 @@ export interface HostAccessState {
 export function resolveHostAccess(
   automatic: boolean,
   latestRequestStatus: LiveHostRequestStatus | null,
+  openAccess = false,
 ): HostAccessState {
+  if (openAccess) {
+    if (latestRequestStatus === "REVOKED") {
+      return { eligible: false, via: null };
+    }
+    return { eligible: true, via: "automatic" };
+  }
   if (automatic) return { eligible: true, via: "automatic" };
   if (latestRequestStatus === "APPROVED") {
     return { eligible: true, via: "admin_approved" };
@@ -68,7 +76,14 @@ export function canRequestHostAccess(
   latestRequest: LatestHostRequestForCooldown | null,
   nowMs: number,
   cooldownHours: number,
+  openAccess = false,
 ): CanRequestResult {
+  if (openAccess) {
+    if (latestRequest?.status === "REVOKED") {
+      return { canRequest: true, cooldownUntil: null };
+    }
+    return { canRequest: false, cooldownUntil: null };
+  }
   if (automatic) return { canRequest: false, cooldownUntil: null };
   if (!latestRequest) return { canRequest: true, cooldownUntil: null };
   if (latestRequest.status === "PENDING" || latestRequest.status === "APPROVED") {
