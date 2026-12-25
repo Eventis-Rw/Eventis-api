@@ -23,10 +23,19 @@ export type PhotoUrlResolver = (key: string) => string | null;
 
 const noPhotoUrl: PhotoUrlResolver = () => null;
 
+function latestDate(a: Date | null | undefined, b: Date | null | undefined): Date | null {
+  if (a && b) return a.getTime() >= b.getTime() ? a : b;
+  return a ?? b ?? null;
+}
+
 export function toLoveProfileResponse(
   profile: LoveProfileWithPhotos,
   photoUrl: PhotoUrlResolver = noPhotoUrl,
 ) {
+  const effectiveLastActiveAt = latestDate(
+    profile.lastActiveAt,
+    profile.user?.lastSeenAt,
+  );
   return {
     id: profile.id,
     userId: profile.userId,
@@ -44,7 +53,7 @@ export function toLoveProfileResponse(
     relationshipGoal: profile.relationshipGoal,
     lookingFor: profile.lookingFor,
     isHidden: profile.isHidden,
-    lastActiveAt: profile.lastActiveAt?.toISOString() ?? null,
+    lastActiveAt: effectiveLastActiveAt?.toISOString() ?? null,
     photos: profile.photos.map((photo) => ({
       id: photo.id,
       key: photo.key,

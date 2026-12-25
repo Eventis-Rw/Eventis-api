@@ -453,6 +453,19 @@ export class PlatformMonitorRepository {
           ...(input.role ? { role: input.role } : {}),
         },
       });
+      if (input.posterKind && input.posterKind !== existing.posterKind) {
+        await tx.organisation.updateMany({
+          where: {
+            ownerId: userId,
+            deletedAt: null,
+            OR: [
+              { businessType: null },
+              { businessType: { in: ["INDIVIDUAL", "BUSINESS"] } },
+            ],
+          },
+          data: { businessType: input.posterKind },
+        });
+      }
       await tx.auditLog.create({
         data: {
           actorId,

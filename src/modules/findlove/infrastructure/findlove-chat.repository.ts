@@ -7,7 +7,10 @@ import { PrismaService } from "../../../infrastructure/database/prisma.service.j
 export const CHAT_OPEN_STATUSES: LoveConnectionStatus[] = ["PENDING", "ACCEPTED"];
 
 const withPhotos = {
-  include: { photos: { orderBy: { position: "asc" as const } } },
+  include: {
+    photos: { orderBy: { position: "asc" as const } },
+    user: { select: { lastSeenAt: true } },
+  },
 };
 
 export type ChatConnection = Prisma.LoveConnectionGetPayload<{

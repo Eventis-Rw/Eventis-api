@@ -231,12 +231,13 @@ export class FindLoveService {
       return "verification" as const;
     const profile = await this.findlove.getProfile(userId);
     if (!profile) return "profile" as const;
-    if (
-      facts.user?.findLoveProfileType === "PRIVATE" &&
-      facts.subscription?.accountType !== "PRIVATE" &&
-      !(await this.findlove.hasSubmittedPrivatePayment(userId))
-    )
-      return "payment" as const;
+    if (!facts.subscription) {
+      const hasSubmittedPayment =
+        typeof this.findlove.hasSubmittedMembershipPayment === "function"
+          ? await this.findlove.hasSubmittedMembershipPayment(userId)
+          : await this.findlove.hasSubmittedPrivatePayment(userId);
+      if (!hasSubmittedPayment) return "payment" as const;
+    }
     return "complete" as const;
   }
 
@@ -246,12 +247,39 @@ export class FindLoveService {
   }
 
   async getProfileById(userId: string, profileId: string) {
-    await this.assertCanBrowse(userId);
+    const viewerFacts = await this.assertCanBrowse(userId);
     const profile = await this.findlove.findProfileById(profileId);
     if (!profile || profile.isHidden) {
       throw AppError.notFound("That Love profile");
     }
-    await this.assertVerified(profile.userId);
+    const targetFacts = await this.assertVerified(profile.userId);
+    const viewerTier =
+      (viewerFacts.subscription?.accountType ??
+        viewerFacts.user?.findLoveProfileType) === "PRIVATE"
+        ? "PRIVATE"
+        : "PUBLIC";
+    const targetTier =
+      (targetFacts.subscription?.accountType ??
+        targetFacts.user?.findLoveProfileType) === "PRIVATE"
+        ? "PRIVATE"
+        : "PUBLIC";
+    if (
+      viewerTier !== "PRIVATE" &&
+      targetTier === "PRIVATE" &&
+      profile.userId !== userId
+    ) {
+      // Allow viewing a Private member only if they already have an open/accepted connection with this Public viewer.
+      const viewerProfile = await this.findlove.getProfile(userId);
+      const existingConnection = viewerProfile
+        ? await this.findlove.findConnectionBetween(viewerProfile.id, profile.id)
+        : null;
+      if (
+        !existingConnection ||
+        !["PENDING", "ACCEPTED"].includes(existingConnection.status)
+      ) {
+        throw AppError.notFound("That Love profile");
+      }
+    }
     return this.present(profile);
   }
 
@@ -329,6 +357,7 @@ export class FindLoveService {
   async updateProfile(
     userId: string,
     input: {
+      username?: string | undefined;
       gender?: LoveGender | undefined;
       interestedIn?: LoveInterestedIn | undefined;
       dateOfBirth?: Date | undefined;
@@ -350,36 +379,68 @@ export class FindLoveService {
     }
     const profile = await this.findlove.getProfile(userId);
     if (!profile) throw AppError.notFound("Your Love profile");
-    const updated = await this.findlove.updateProfile(userId, {
-      ...(input.gender !== undefined ? { gender: input.gender } : {}),
-      ...(input.interestedIn !== undefined
-        ? { interestedIn: input.interestedIn }
-        : {}),
-      ...(input.dateOfBirth !== undefined
-        ? { dateOfBirth: input.dateOfBirth }
-        : {}),
-      ...(input.country !== undefined ? { country: input.country.trim() } : {}),
-      ...(input.city !== undefined ? { city: input.city.trim() } : {}),
-      ...(input.neighborhood !== undefined
-        ? { neighborhood: input.neighborhood.trim() }
-        : {}),
-      ...(input.occupation !== undefined
-        ? { occupation: input.occupation?.trim() || null }
-        : {}),
-      ...(input.bio !== undefined ? { bio: input.bio?.trim() || null } : {}),
-      ...(input.interests !== undefined
-        ? { interests: unique(input.interests) }
-        : {}),
-      ...(input.relationshipGoal !== undefined
-        ? { relationshipGoal: input.relationshipGoal }
-        : {}),
-      ...(input.lookingFor !== undefined
-        ? { lookingFor: input.lookingFor?.trim() || null }
-        : {}),
-      ...(input.isHidden !== undefined ? { isHidden: input.isHidden } : {}),
-      lastActiveAt: this.clock.now(),
-    });
-    return this.present(updated);
+
+    let nextUsername: string | undefined;
+    if (input.username !== undefined) {
+      const normalized = normalizeUsername(input.username);
+      if (normalized !== profile.username) {
+        if (await this.findlove.usernameExists(normalized)) {
+          throw AppError.conflict(
+            ERROR_CODES.VALIDATION_FAILED,
+            "That username is already taken",
+          );
+        }
+        nextUsername = normalized;
+      }
+    }
+
+    try {
+      const updated = await this.findlove.updateProfile(userId, {
+        ...(nextUsername !== undefined ? { username: nextUsername } : {}),
+        ...(input.gender !== undefined ? { gender: input.gender } : {}),
+        ...(input.interestedIn !== undefined
+          ? { interestedIn: input.interestedIn }
+          : {}),
+        ...(input.dateOfBirth !== undefined
+          ? { dateOfBirth: input.dateOfBirth }
+          : {}),
+        ...(input.country !== undefined ? { country: input.country.trim() } : {}),
+        ...(input.city !== undefined ? { city: input.city.trim() } : {}),
+        ...(input.neighborhood !== undefined
+          ? { neighborhood: input.neighborhood.trim() }
+          : {}),
+        ...(input.occupation !== undefined
+          ? { occupation: input.occupation?.trim() || null }
+          : {}),
+        ...(input.bio !== undefined ? { bio: input.bio?.trim() || null } : {}),
+        ...(input.interests !== undefined
+          ? { interests: unique(input.interests) }
+          : {}),
+        ...(input.relationshipGoal !== undefined
+          ? { relationshipGoal: input.relationshipGoal }
+          : {}),
+        ...(input.lookingFor !== undefined
+          ? { lookingFor: input.lookingFor?.trim() || null }
+          : {}),
+        ...(input.isHidden !== undefined ? { isHidden: input.isHidden } : {}),
+        lastActiveAt: this.clock.now(),
+      });
+      return this.present(updated);
+    } catch (error) {
+      if (
+        nextUsername !== undefined &&
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        (error as { code?: unknown }).code === "P2002"
+      ) {
+        throw AppError.conflict(
+          ERROR_CODES.VALIDATION_FAILED,
+          "That username is already taken",
+        );
+      }
+      throw error;
+    }
   }
 
   async replacePhotos(userId: string, photoKeys: string[]) {
@@ -406,7 +467,7 @@ export class FindLoveService {
       maxAge?: number | undefined;
     },
   ) {
-    await this.assertCanBrowse(userId);
+    const viewerFacts = await this.assertCanBrowse(userId);
     const profile = await this.findlove.getProfile(userId);
     if (
       input.minAge !== undefined &&
@@ -416,8 +477,14 @@ export class FindLoveService {
       throw AppError.validation({ minAge: ["minAge must be below maxAge"] });
     }
     if (profile) await this.findlove.touchProfile(profile.id, this.clock.now());
+    const viewerTier =
+      (viewerFacts.subscription?.accountType ??
+        viewerFacts.user?.findLoveProfileType) === "PRIVATE"
+        ? "PRIVATE"
+        : "PUBLIC";
     const { items, total } = await this.findlove.discover({
       requesterId: userId,
+      viewerTier,
       skip: (input.page - 1) * input.limit,
       take: input.limit,
       city: input.city,
@@ -698,9 +765,9 @@ export class FindLoveService {
 
   private async assertEligible(userId: string) {
     const facts = await this.assertVerified(userId);
-    if (facts.user?.findLoveProfileType === "PRIVATE" && !facts.subscription)
+    if (!facts.subscription)
       throw AppError.forbidden(
-        "An active membership is required for Private accounts",
+        "An active FindLove membership is required",
       );
     return facts;
   }
@@ -718,7 +785,7 @@ export class FindLoveService {
 }
 
 function normalizeUsername(value: string): string {
-  const username = value.trim().toLowerCase();
+  const username = value.trim().replace(/^@+/, "").toLowerCase();
   if (!/^[a-z0-9._]{3,20}$/.test(username)) {
     throw AppError.validation({
       username: ["Use 3-20 lowercase letters, numbers, dots or underscores"],

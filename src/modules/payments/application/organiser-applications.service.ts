@@ -1,6 +1,6 @@
 import { ERROR_CODES } from "@eventis/contracts";
 import { Injectable, Logger } from "@nestjs/common";
-import type { Prisma } from "@prisma/client";
+import type { PosterKind, Prisma } from "@prisma/client";
 
 import { Clock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
@@ -19,6 +19,7 @@ type ApplicationInput = {
   activities: string;
   location: string;
   website?: string | null | undefined;
+  posterKind?: PosterKind | undefined;
 };
 
 @Injectable()
@@ -46,23 +47,44 @@ export class OrganiserApplicationsService {
   }
 
   async mine(userId: string) {
-    return this.prisma.organiserApplication.findFirst({
-      where: { userId },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    });
+    const [app, user] = await Promise.all([
+      this.prisma.organiserApplication.findFirst({
+        where: { userId },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      }),
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { posterKind: true },
+      }),
+    ]);
+    if (!app) return null;
+    return {
+      ...app,
+      posterKind: user?.posterKind ?? "INDIVIDUAL",
+    };
   }
 
   async create(userId: string, input: ApplicationInput) {
     const app = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
-      const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { accountType: true } });
+      const user = await tx.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: { accountType: true, posterKind: true },
+      });
       if (user.accountType === "POSTER") throw AppError.conflict(ERROR_CODES.VALIDATION_FAILED, "You already have organiser access.");
+      const nextPosterKind: PosterKind = input.posterKind ?? user.posterKind;
+      if (input.posterKind && input.posterKind !== user.posterKind) {
+        await tx.user.update({
+          where: { id: userId },
+          data: { posterKind: input.posterKind },
+        });
+      }
       const open = await tx.organiserApplication.findFirst({
         where: { userId, status: { in: ["PENDING_PAYMENT", "IN_REVIEW"] } },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       });
       if (open?.status === "PENDING_PAYMENT") {
-        return tx.organiserApplication.update({
+        const updated = await tx.organiserApplication.update({
           where: { id: open.id },
           data: {
             name: input.name,
@@ -72,6 +94,7 @@ export class OrganiserApplicationsService {
             website: input.website ?? null,
           },
         });
+        return { ...updated, posterKind: nextPosterKind };
       }
       if (open) throw AppError.conflict(ERROR_CODES.VALIDATION_FAILED, "You already have an organiser application in progress.");
       const pendingPayment = await tx.manualPaymentSubmission.findFirst({
@@ -98,7 +121,7 @@ export class OrganiserApplicationsService {
         }],
         skipDuplicates: true,
       });
-      return created;
+      return { ...created, posterKind: nextPosterKind };
     });
     const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
     if (user?.email) {
@@ -114,6 +137,10 @@ export class OrganiserApplicationsService {
   async updatePending(userId: string, input: ApplicationInput) {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+      const user = await tx.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: { posterKind: true },
+      });
       const pending = await tx.organiserApplication.findFirst({
         where: { userId, status: "PENDING_PAYMENT" },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -124,7 +151,14 @@ export class OrganiserApplicationsService {
           "Application details can only be edited before payment is verified.",
         );
       }
-      return tx.organiserApplication.update({
+      const nextPosterKind: PosterKind = input.posterKind ?? user.posterKind;
+      if (input.posterKind && input.posterKind !== user.posterKind) {
+        await tx.user.update({
+          where: { id: userId },
+          data: { posterKind: input.posterKind },
+        });
+      }
+      const updated = await tx.organiserApplication.update({
         where: { id: pending.id },
         data: {
           name: input.name,
@@ -134,18 +168,27 @@ export class OrganiserApplicationsService {
           website: input.website ?? null,
         },
       });
+      return { ...updated, posterKind: nextPosterKind };
     });
   }
 
-  async list(page: number, limit: number) {
+  async list(page: number, limit: number, posterKind?: PosterKind) {
+    const where: Prisma.OrganiserApplicationWhereInput = posterKind
+      ? { user: { posterKind } }
+      : {};
     const [items, total] = await Promise.all([
-      this.prisma.organiserApplication.findMany({ orderBy: { createdAt: "desc" }, skip: (page - 1) * limit, take: limit }),
-      this.prisma.organiserApplication.count(),
+      this.prisma.organiserApplication.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.organiserApplication.count({ where }),
     ]);
     const userIds = items.map((item) => item.userId);
     const users = await this.prisma.user.findMany({
       where: { id: { in: userIds } },
-      select: { id: true, displayName: true, email: true, phone: true },
+      select: { id: true, displayName: true, email: true, phone: true, posterKind: true },
     });
     const payments = await this.prisma.manualPaymentSubmission.findMany({
       where: { id: { in: items.flatMap((item) => item.manualPaymentId ? [item.manualPaymentId] : []) } },
@@ -168,11 +211,13 @@ export class OrganiserApplicationsService {
     }
     return {
       items: items.map((item) => {
+        const matchedUser = users.find((user) => user.id === item.userId) ?? null;
         const payment = payments.find((row) => row.id === item.manualPaymentId);
         const automatic = item.manualPaymentId ? null : latestAutomaticByUser.get(item.userId) ?? null;
         return {
           ...item,
-          user: users.find((user) => user.id === item.userId) ?? null,
+          posterKind: matchedUser?.posterKind ?? "INDIVIDUAL",
+          user: matchedUser,
           payment: payment ? {
             id: payment.id, reference: payment.reference, status: payment.status,
             amountMinor: payment.amountMinor.toString(), currency: payment.currency,
@@ -256,8 +301,20 @@ export class OrganiserApplicationsService {
           await this.organisations.activateFromManualPayment(app.userId, payment.organiserPlanId, now, tx, {
             durationDays, postQuota, priceMinor: payment.amountMinor,
           });
+          const applicant = await tx.user.findUnique({
+            where: { id: app.userId },
+            select: { posterKind: true },
+          });
           const org = await tx.organisation.create({
-            data: { ownerId: app.userId, name: app.name, description: app.description, activities: app.activities, location: app.location, website: app.website },
+            data: {
+              ownerId: app.userId,
+              name: app.name,
+              description: app.description,
+              activities: app.activities,
+              location: app.location,
+              website: app.website,
+              businessType: applicant?.posterKind ?? "INDIVIDUAL",
+            },
           });
           await tx.organisationMember.create({ data: { organisationId: org.id, userId: app.userId, role: "OWNER" } });
           await tx.user.update({ where: { id: app.userId }, data: { accountType: "POSTER", activeOrganisationId: org.id } });

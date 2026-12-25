@@ -31,8 +31,14 @@ export class FindLoveChatService {
 
   private readonly photoUrl = (key: string) => this.storage.getPublicUrl(key);
 
+  private async touch(profileId: string, now = this.clock.now()): Promise<void> {
+    if (typeof this.profiles.touchProfile !== "function") return;
+    await this.profiles.touchProfile(profileId, now).catch(() => {});
+  }
+
   async listChats(userId: string) {
     const me = await this.requireProfile(userId);
+    await this.touch(me.id);
     const connections = await this.chats.listOpenConnections(me.id);
     const conversationIds = connections
       .map((connection) => connection.conversationId)
@@ -75,6 +81,7 @@ export class FindLoveChatService {
     input: { before?: Date | undefined; limit: number },
   ) {
     const { me, connection } = await this.requireChat(userId, profileId);
+    await this.touch(me.id);
     const conversationId = await this.chats.ensureConversation(connection);
     const [messages, otherReadAt] = await Promise.all([
       this.chats.listMessages({ conversationId, before: input.before, limit: input.limit }),
@@ -97,7 +104,8 @@ export class FindLoveChatService {
   ) {
     const text = input.text.trim();
     if (!text) throw AppError.validation({ text: ["Write a message first"] });
-    const { connection } = await this.requireChat(userId, profileId);
+    const { me, connection } = await this.requireChat(userId, profileId);
+    await this.touch(me.id);
 
     // Retries with the same clientMessageId return the first copy instead of sending twice.
     if (input.clientMessageId) {
@@ -122,8 +130,9 @@ export class FindLoveChatService {
   }
 
   async markRead(userId: string, profileId: string) {
-    const { connection } = await this.requireChat(userId, profileId);
+    const { me, connection } = await this.requireChat(userId, profileId);
     const readAt = this.clock.now();
+    await this.touch(me.id, readAt);
     if (connection.conversationId) {
       await this.chats.markRead(connection.conversationId, userId, readAt);
     }
@@ -151,7 +160,7 @@ export class FindLoveChatService {
         !adult(facts.verification.dateOfBirth.toISOString().slice(0, 10), this.clock.nowMs())) {
       throw AppError.forbidden("Verified adult eligibility is required");
     }
-    if (facts.user.findLoveProfileType === "PRIVATE" && !facts.subscription) throw AppError.forbidden("An active membership is required for Private accounts");
+    if (!facts.subscription) throw AppError.forbidden("An active FindLove membership is required");
     const profile = await this.profiles.getProfile(userId);
     if (!profile) throw AppError.notFound("Your Love profile");
     return profile;

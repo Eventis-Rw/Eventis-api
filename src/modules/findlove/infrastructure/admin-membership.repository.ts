@@ -150,6 +150,8 @@ export class AdminMembershipRepository {
             )
               ?.toISOString()
               .slice(0, 10) ?? "",
+          chosenTier:
+            user.findLoveProfileType === "PRIVATE" ? "private" : "public",
           account:
             user.adminAccountStatus === "banned"
               ? "banned"
@@ -548,6 +550,10 @@ export class AdminMembershipRepository {
                 command.type === "settle" ||
                 (command.type === "member" && command.action === "grant")
               ) {
+                await tx.user.update({
+                  where: { id: modifiedMember.id },
+                  data: { findLoveProfileType: data.accountType },
+                });
                 await tx.serviceSubscription.updateMany({
                   where: {
                     userId: modifiedMember.id,

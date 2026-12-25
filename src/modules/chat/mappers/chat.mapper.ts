@@ -41,6 +41,9 @@ export interface AttachmentResponse {
 
 export interface ReceiptResponse {
   participantId: string;
+  userId?: string | null;
+  name?: string | null;
+  avatarUrl?: string | null;
   status: string;
   deliveredAt: string | null;
   readAt: string | null;
@@ -279,12 +282,19 @@ export function toMessageResponse(
     editedAt: row.editedAt?.toISOString() ?? null,
     deletedAt: row.deletedAt?.toISOString() ?? null,
     attachments: deleted ? [] : row.attachments.map(toAttachmentResponse),
-    receipts: row.receipts.map((receipt) => ({
-      participantId: receipt.participantId,
-      status: receipt.status,
-      deliveredAt: receipt.deliveredAt?.toISOString() ?? null,
-      readAt: receipt.readAt?.toISOString() ?? null,
-    })),
+    receipts: row.receipts.map((receipt) => {
+      const profile = receipt.userId ? profiles.get(receipt.userId) : undefined;
+      const resolvedName = profile ? resolveProfileName(profile, "") : "";
+      return {
+        participantId: receipt.participantId,
+        ...(receipt.userId ? { userId: receipt.userId } : {}),
+        ...(resolvedName ? { name: resolvedName } : {}),
+        ...(profile?.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
+        status: receipt.status,
+        deliveredAt: receipt.deliveredAt?.toISOString() ?? null,
+        readAt: receipt.readAt?.toISOString() ?? null,
+      };
+    }),
     poll: !deleted && row.poll ? toPollResponse(row.poll) : null,
     list: !deleted && row.list ? toListResponse(row.list, profiles) : null,
   };

@@ -67,7 +67,13 @@ const messageInclude = {
     orderBy: { userId: "asc" },
   },
   attachments: true,
-  receipts: true,
+  receipts: {
+    include: {
+      participant: {
+        select: { userId: true },
+      },
+    },
+  },
   poll: {
     include: {
       options: { include: { votes: true }, orderBy: { position: "asc" } },
@@ -1866,11 +1872,14 @@ function toAttachment(row: PrismaAttachment): AttachmentRecord {
   };
 }
 
-function toReceipt(row: PrismaReceipt): ReceiptRecord {
+function toReceipt(
+  row: PrismaReceipt & { participant?: { userId: string } | null },
+): ReceiptRecord {
   return {
     id: row.id,
     messageId: row.messageId,
     participantId: row.participantId,
+    ...(row.participant?.userId ? { userId: row.participant.userId } : {}),
     status: row.status,
     deliveredAt: row.deliveredAt,
     readAt: row.readAt,
