@@ -29,6 +29,7 @@ import { RolesGuard } from "../../../common/guards/roles.guard.js";
 import { zodPipe } from "../../../common/pipes/zod-validation.pipe.js";
 import { FindLoveChatService } from "../application/findlove-chat.service.js";
 import { FindLoveNotificationService } from "../application/findlove-notification.service.js";
+import { FindLovePasscodeResetService } from "../application/findlove-passcode-reset.service.js";
 import { FindLoveService } from "../application/findlove.service.js";
 
 const idParamSchema = z.object({ id: z.string().uuid() });
@@ -83,7 +84,7 @@ const profileSchema = z.object({
   photoKeys: z.array(z.string().trim().min(1).max(500)).min(2).max(4),
 });
 const profilePatchSchema = profileSchema
-  .omit({ username: true, accountType: true })
+  .omit({ accountType: true, photoKeys: true })
   .partial()
   .refine((value) => Object.keys(value).length > 0);
 const photosSchema = z.object({
@@ -122,6 +123,9 @@ const chatMessageSchema = z.object({
   text: z.string().trim().min(1).max(2000),
   clientMessageId: z.string().trim().min(1).max(80).optional(),
 });
+const passcodeResetVerifySchema = z.object({
+  code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit verification code"),
+});
 
 @Controller({ path: "findlove", version: "1" })
 @UseGuards(AuthGuard, RolesGuard)
@@ -130,6 +134,7 @@ export class FindLoveController {
     private readonly findlove: FindLoveService,
     private readonly chats: FindLoveChatService,
     private readonly notifications: FindLoveNotificationService,
+    private readonly passcodeReset: FindLovePasscodeResetService,
   ) {}
 
   @Get("onboarding")
@@ -236,6 +241,7 @@ export class FindLoveController {
   ) {
     return this.findlove.updateProfile(requireUser(user).userId, {
       ...body,
+      username: body.username,
       gender: body.gender,
       interestedIn: body.interestedIn,
       relationshipGoal: body.relationshipGoal,
@@ -398,6 +404,22 @@ export class FindLoveController {
     @Param(zodPipe(idParamSchema)) params: z.infer<typeof idParamSchema>,
   ) {
     return this.notifications.markRead(requireUser(user).userId, params.id);
+  }
+
+  @Post("passcode/reset/request")
+  @HttpCode(200)
+  requestPasscodeReset(@CurrentUser() user: AuthenticatedUser | undefined) {
+    return this.passcodeReset.requestReset(requireUser(user).userId);
+  }
+
+  @Post("passcode/reset/verify")
+  @HttpCode(200)
+  verifyPasscodeReset(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body(zodPipe(passcodeResetVerifySchema))
+    body: z.infer<typeof passcodeResetVerifySchema>,
+  ) {
+    return this.passcodeReset.verifyReset(requireUser(user).userId, body.code);
   }
 }
 

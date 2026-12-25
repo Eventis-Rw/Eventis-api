@@ -26,6 +26,7 @@ export interface Member {
   username: string;
   country: string;
   dob: string;
+  chosenTier?: Tier;
   account: "active" | "suspended" | "banned";
   verification: "pending" | "verified" | "rejected" | "resubmission_required";
   document: "National ID" | "Passport";

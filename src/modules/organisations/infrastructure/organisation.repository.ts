@@ -56,6 +56,10 @@ export class OrganisationRepository {
     logoKey: string | null;
   }): Promise<Organisation> {
     return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({
+        where: { id: input.ownerId },
+        select: { activeOrganisationId: true, posterKind: true },
+      });
       const organisation = await tx.organisation.create({
         data: {
           ownerId: input.ownerId,
@@ -64,7 +68,7 @@ export class OrganisationRepository {
           activities: input.activities,
           location: input.location,
           website: input.website,
-          businessType: input.businessType,
+          businessType: input.businessType ?? user?.posterKind ?? null,
           logoKey: input.logoKey,
         },
       });
@@ -74,10 +78,6 @@ export class OrganisationRepository {
           userId: input.ownerId,
           role: "OWNER",
         },
-      });
-      const user = await tx.user.findUnique({
-        where: { id: input.ownerId },
-        select: { activeOrganisationId: true },
       });
       if (!user?.activeOrganisationId) {
         await tx.user.update({
@@ -727,7 +727,7 @@ export class OrganisationRepository {
   ): Promise<boolean> {
     const user = await tx.user.findUniqueOrThrow({
       where: { id: userId },
-      select: { accountType: true, activeOrganisationId: true },
+      select: { accountType: true, activeOrganisationId: true, posterKind: true },
     });
     if (user.accountType === "POSTER" && user.activeOrganisationId) return true;
     const existingOrg = await tx.organisation.findFirst({ where: { ownerId: userId } });
@@ -755,6 +755,7 @@ export class OrganisationRepository {
         activities: approvedApplication.activities,
         location: approvedApplication.location,
         website: approvedApplication.website,
+        businessType: user.posterKind,
       },
     });
     await tx.organisationMember.create({ data: { organisationId: org.id, userId, role: "OWNER" } });

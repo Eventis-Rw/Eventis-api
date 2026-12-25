@@ -57,33 +57,34 @@ describe("FindLove browsing during review and verified interactions", () => {
     expect((await service.getProfileById("me", "other")).userId).toBe("other");
     await rejects(
       service.sendConnection("me", { profileId: "other" }),
-      /active membership/,
+      /active FindLove membership/,
     );
-    await rejects(service.like("me", "other"), /active membership/);
+    await rejects(service.like("me", "other"), /active FindLove membership/);
     await rejects(
       service.respondToConnection("me", "connection", "ACCEPTED"),
-      /active membership/,
+      /active FindLove membership/,
     );
     await rejects(
       service.respondToConnection("me", "connection", "REMOVED"),
-      /active membership/,
+      /active FindLove membership/,
     );
     await rejects(
       service.listConnections("me", "accepted"),
-      /active membership/,
+      /active FindLove membership/,
     );
   });
 
-  test("pending review permits cross-country profile views but prevents connections", async () => {
+  test("pending review permits cross-country profile views after payment submission but prevents connections", async () => {
     const repository = {
       accessFacts: (id: string) =>
         Promise.resolve({
-          ...facts(),
+          ...facts(false, "PUBLIC"),
           verification: {
             status: id === "me" ? "MANUAL_REVIEW" : "VERIFIED",
             dateOfBirth: new Date("2000-01-01"),
           },
         }),
+      hasSubmittedMembershipPayment: () => Promise.resolve(true),
       getProfile: () => Promise.resolve(profile("me")),
       findProfileById: () => Promise.resolve(profile("other", "KE")),
       touchProfile: () => Promise.resolve(),
@@ -108,10 +109,10 @@ describe("FindLove browsing during review and verified interactions", () => {
     await rejects(service.like("me", "other"), /Verified adult/);
   });
 
-  test("verified Public members can connect without paying", async () => {
+  test("verified Public members with an active Public membership can connect with Public members", async () => {
     let requests = 0;
     const repository = {
-      accessFacts: () => Promise.resolve(facts()),
+      accessFacts: () => Promise.resolve(facts(true, "PUBLIC")),
       getProfile: () => Promise.resolve(profile("me")),
       findProfileById: () => Promise.resolve(profile("other")),
       findConnectionBetween: () => Promise.resolve(null),
@@ -136,6 +137,34 @@ describe("FindLove browsing during review and verified interactions", () => {
         .id,
     ).toBe("connection");
     expect(requests).toBe(1);
+  });
+
+  test("Public members cannot discover or view Private profiles unless already connected", async () => {
+    const queries: Array<{ viewerTier?: string }> = [];
+    const repository = {
+      accessFacts: (id: string) =>
+        Promise.resolve(
+          id === "me" ? facts(true, "PUBLIC") : facts(true, "PRIVATE"),
+        ),
+      getProfile: () => Promise.resolve(profile("me")),
+      findProfileById: () => Promise.resolve(profile("vip")),
+      findConnectionBetween: () => Promise.resolve(null),
+      touchProfile: () => Promise.resolve(),
+      discover: (input: { viewerTier?: string }) => {
+        queries.push(input);
+        return Promise.resolve({ items: [], total: 0 });
+      },
+    };
+    const service = new FindLoveService(
+      repository as unknown as FindLoveRepository,
+      clock,
+      storage,
+      {} as never,
+      {} as Env,
+    );
+    await service.discover("me", { page: 1, limit: 20 });
+    expect(queries[0]?.viewerTier).toBe("PUBLIC");
+    await rejects(service.getProfileById("me", "vip"), /not found|could not be found/i);
   });
 
   test("unverified Public members cannot chat even if they have paid", async () => {
@@ -163,9 +192,9 @@ describe("FindLove browsing during review and verified interactions", () => {
     await rejects(service.listChats("me"), /Verified adult/);
   });
 
-  test("verified Public members can open their inbox without paying", async () => {
+  test("verified Public members with an active Public membership can open their inbox", async () => {
     const repository = {
-      accessFacts: () => Promise.resolve(facts()),
+      accessFacts: () => Promise.resolve(facts(true, "PUBLIC")),
       getProfile: () => Promise.resolve(profile("me")),
     };
     const chats = {
@@ -181,27 +210,29 @@ describe("FindLove browsing during review and verified interactions", () => {
     expect((await service.listChats("me")).items).toEqual([]);
   });
 
-  test("Private chat interactions require payment after verification", async () => {
-    const repository = {
-      accessFacts: () => Promise.resolve(facts(false, "PRIVATE")),
-      getProfile: () => Promise.resolve(profile("me")),
-    };
-    const service = new FindLoveChatService(
-      repository as unknown as FindLoveRepository,
-      {} as never,
-      storage,
-      clock,
-    );
-    await rejects(service.listChats("me"), /active membership/);
-    await rejects(
-      service.listMessages("me", "other", { limit: 20 }),
-      /active membership/,
-    );
-    await rejects(
-      service.sendMessage("me", "other", { text: "hello" }),
-      /active membership/,
-    );
-    await rejects(service.markRead("me", "other"), /active membership/);
+  test("both Public and Private chat interactions require an active membership after verification", async () => {
+    for (const tier of ["PUBLIC", "PRIVATE"] as const) {
+      const repository = {
+        accessFacts: () => Promise.resolve(facts(false, tier)),
+        getProfile: () => Promise.resolve(profile("me")),
+      };
+      const service = new FindLoveChatService(
+        repository as unknown as FindLoveRepository,
+        {} as never,
+        storage,
+        clock,
+      );
+      await rejects(service.listChats("me"), /active FindLove membership/);
+      await rejects(
+        service.listMessages("me", "other", { limit: 20 }),
+        /active FindLove membership/,
+      );
+      await rejects(
+        service.sendMessage("me", "other", { text: "hello" }),
+        /active FindLove membership/,
+      );
+      await rejects(service.markRead("me", "other"), /active FindLove membership/);
+    }
   });
 });
 
@@ -229,6 +260,10 @@ describe("FindLove onboarding submissions", () => {
                 },
         }),
       getProfile: () => Promise.resolve(options.profile ? profile("me") : null),
+      hasSubmittedMembershipPayment: () => {
+        paymentChecks++;
+        return Promise.resolve(!!options.submitted);
+      },
       hasSubmittedPrivatePayment: () => {
         paymentChecks++;
         return Promise.resolve(!!options.submitted);
@@ -272,13 +307,25 @@ describe("FindLove onboarding submissions", () => {
     );
   });
 
-  test("Public skips payment and can browse with a submitted ID and profile", async () => {
-    const { service, paymentChecks } = setup({ profile: true });
+  test("Public must submit payment before browsing, even after profile creation", async () => {
+    const { service } = setup({ profile: true, verification: "VERIFIED" });
+    expect(await service.getOnboarding("me")).toEqual({ step: "payment" });
+    await rejects(
+      service.discover("me", { page: 1, limit: 20 }),
+      /onboarding submissions/,
+    );
+  });
+
+  test("Public payment submission unlocks browsing while approval still controls interactions", async () => {
+    const { service } = setup({
+      profile: true,
+      submitted: true,
+      verification: "MANUAL_REVIEW",
+    });
     expect(await service.getOnboarding("me")).toEqual({ step: "complete" });
     expect((await service.discover("me", { page: 1, limit: 20 })).total).toBe(
       0,
     );
-    expect(paymentChecks()).toBe(0);
     await rejects(service.like("me", "other"), /Verified adult/);
   });
 
@@ -306,17 +353,16 @@ describe("FindLove onboarding submissions", () => {
     expect((await service.discover("me", { page: 1, limit: 20 })).total).toBe(
       0,
     );
-    await rejects(service.like("me", "other"), /active membership/);
+    await rejects(service.like("me", "other"), /active FindLove membership/);
   });
 
   test("an active Private subscription already satisfies the payment step", async () => {
-    const { service, paymentChecks } = setup({
+    const { service } = setup({
       profile: true,
       private: true,
       paid: true,
     });
     expect(await service.getOnboarding("me")).toEqual({ step: "complete" });
-    expect(paymentChecks()).toBe(0);
   });
 
   test("profile creation accepts pending review and uses the submitted date of birth", async () => {
@@ -440,7 +486,7 @@ describe("FindLove connection cancel / remove", () => {
   function setup(row: ReturnType<typeof connection>) {
     const updates: Array<{ status: string }> = [];
     const repository = {
-      accessFacts: () => Promise.resolve(facts()),
+      accessFacts: () => Promise.resolve(facts(true, "PUBLIC")),
       getProfile: (userId: string) => Promise.resolve(profile(userId)),
       findConnection: () => Promise.resolve(row),
       updateConnectionStatus: (
@@ -539,5 +585,110 @@ describe("FindLove connection cancel / remove", () => {
       service.removeConnection("me", "connection"),
       /do not have access/,
     );
+  });
+});
+
+describe("FindLove profile updates", () => {
+  test("updateProfile updates username after normalizing and checking uniqueness", async () => {
+    const updates: Record<string, unknown>[] = [];
+    const checked: string[] = [];
+    const current = profile("me");
+    const repository = {
+      getProfile: () => Promise.resolve({ ...current, username: "old.name" }),
+      usernameExists: (name: string) => {
+        checked.push(name);
+        return Promise.resolve(false);
+      },
+      updateProfile: (_userId: string, data: Record<string, unknown>) => {
+        updates.push(data);
+        return Promise.resolve({
+          ...current,
+          username: (data.username as string | undefined) ?? "old.name",
+          bio: (data.bio as string | null | undefined) ?? null,
+          city: (data.city as string | undefined) ?? "",
+          neighborhood: (data.neighborhood as string | undefined) ?? "",
+        });
+      },
+    };
+    const service = new FindLoveService(
+      repository as unknown as FindLoveRepository,
+      clock,
+      storage,
+      {} as never,
+      {} as Env,
+    );
+
+    const updated = await service.updateProfile("me", {
+      username: "  @New.Handle ",
+      bio: "  ",
+      city: "",
+      neighborhood: "",
+    });
+    expect(checked).toEqual(["new.handle"]);
+    expect(updates[0]).toMatchObject({
+      username: "new.handle",
+      bio: null,
+      city: "",
+      neighborhood: "",
+    });
+    expect(updated.username).toBe("new.handle");
+  });
+
+  test("updateProfile rejects a username already taken by another member", async () => {
+    const repository = {
+      getProfile: () =>
+        Promise.resolve({ ...profile("me"), username: "old.name" }),
+      usernameExists: () => Promise.resolve(true),
+      updateProfile: () => Promise.resolve(profile("me")),
+    };
+    const service = new FindLoveService(
+      repository as unknown as FindLoveRepository,
+      clock,
+      storage,
+      {} as never,
+      {} as Env,
+    );
+
+    await rejects(
+      service.updateProfile("me", { username: "taken.name" }),
+      /already taken/,
+    );
+  });
+
+  test("updateProfile allows keeping the current username without a false conflict", async () => {
+    let checked = false;
+    const updates: Record<string, unknown>[] = [];
+    const repository = {
+      getProfile: () =>
+        Promise.resolve({ ...profile("me"), username: "same.name" }),
+      usernameExists: () => {
+        checked = true;
+        return Promise.resolve(true);
+      },
+      updateProfile: (_userId: string, data: Record<string, unknown>) => {
+        updates.push(data);
+        return Promise.resolve({
+          ...profile("me"),
+          username: "same.name",
+          bio: (data.bio as string | null | undefined) ?? null,
+        });
+      },
+    };
+    const service = new FindLoveService(
+      repository as unknown as FindLoveRepository,
+      clock,
+      storage,
+      {} as never,
+      {} as Env,
+    );
+
+    const updated = await service.updateProfile("me", {
+      username: "SAME.NAME",
+      bio: "Updated bio",
+    });
+    expect(checked).toBe(false);
+    expect(updates[0]).not.toHaveProperty("username");
+    expect(updated.username).toBe("same.name");
+    expect(updated.bio).toBe("Updated bio");
   });
 });

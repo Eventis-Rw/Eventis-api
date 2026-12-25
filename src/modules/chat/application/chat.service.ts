@@ -1355,6 +1355,9 @@ export class ChatService {
       for (const entry of message.list?.entries ?? []) {
         if (entry.userId) userIds.add(entry.userId);
       }
+      for (const receipt of message.receipts ?? []) {
+        if (receipt.userId) userIds.add(receipt.userId);
+      }
     }
     if (userIds.size === 0) return new Map();
     const profiles = await this.users.byIds([...userIds]);

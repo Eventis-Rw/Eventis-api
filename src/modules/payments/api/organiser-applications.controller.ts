@@ -9,15 +9,22 @@ import { RolesGuard } from "../../../common/guards/roles.guard.js";
 import { zodPipe } from "../../../common/pipes/zod-validation.pipe.js";
 import { OrganiserApplicationsService } from "../application/organiser-applications.service.js";
 
+const posterKind = z.enum(["INDIVIDUAL", "BUSINESS"]);
+
 const application = z.object({
   name: z.string().trim().min(2).max(80),
   description: z.string().trim().min(20).max(1000),
   activities: z.string().trim().min(3).max(300),
   location: z.string().trim().min(2).max(120),
   website: z.string().trim().url().max(500).nullable().optional(),
+  posterKind: posterKind.optional(),
 });
 const id = z.object({ id: z.string().uuid() });
-const page = z.object({ page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(100).default(20) });
+const page = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  posterKind: posterKind.optional(),
+});
 const decision = z.discriminatedUnion("status", [
   z.object({ status: z.literal("APPROVED") }),
   z.object({ status: z.literal("REJECTED"), rejectionReason: z.string().trim().min(1).max(1000) }),
@@ -51,7 +58,7 @@ export class OrganiserApplicationsController {
   @Roles("admin")
   @Get("admin/organiser-applications")
   list(@Query(zodPipe(page)) query: z.infer<typeof page>) {
-    return this.applications.list(query.page, query.limit);
+    return this.applications.list(query.page, query.limit, query.posterKind);
   }
 
   @Roles("admin")

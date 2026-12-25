@@ -28,6 +28,9 @@ export interface LoveProfileWithPhotos extends LoveProfile {
     position: number;
     isPrimary: boolean;
   }>;
+  user?: {
+    lastSeenAt: Date | null;
+  } | null;
 }
 
 @Injectable()
@@ -177,6 +180,24 @@ export class FindLoveRepository {
     });
   }
 
+  async hasSubmittedMembershipPayment(userId: string) {
+    const [subscription, payment] = await Promise.all([
+      this.prisma.serviceSubscription.findFirst({
+        where: { userId, service: "FINDLOVE", revokedAt: null },
+        select: { id: true },
+      }),
+      this.prisma.manualPaymentSubmission.findFirst({
+        where: {
+          userId,
+          platform: "FINDLOVE",
+          status: { in: ["PENDING", "UNDER_REVIEW", "APPROVED"] },
+        },
+        select: { id: true },
+      }),
+    ]);
+    return !!subscription || !!payment;
+  }
+
   async hasSubmittedPrivatePayment(userId: string) {
     const [subscription, payment] = await Promise.all([
       this.prisma.serviceSubscription.findFirst({
@@ -283,6 +304,7 @@ export class FindLoveRepository {
   async updateProfile(
     userId: string,
     data: {
+      username?: string | undefined;
       gender?: LoveGender | undefined;
       interestedIn?: LoveInterestedIn | undefined;
       dateOfBirth?: Date | undefined;
@@ -357,6 +379,7 @@ export class FindLoveRepository {
 
   async discover(input: {
     requesterId: string;
+    viewerTier?: "PUBLIC" | "PRIVATE" | undefined;
     skip: number;
     take: number;
     country?: string | undefined;
@@ -367,11 +390,18 @@ export class FindLoveRepository {
   }): Promise<{ items: LoveProfileWithPhotos[]; total: number }> {
     const now = this.clock.now();
     const cutoff = dateYearsAgo(now, 18);
+    const viewerTier = input.viewerTier ?? "PUBLIC";
     const conditions = [
       Prisma.sql`p.user_id <> ${input.requesterId}::uuid`,
       Prisma.sql`u.status = 'ACTIVE' AND u.deleted_at IS NULL AND p.is_hidden = false`,
       Prisma.sql`v.status = 'VERIFIED' AND v.date_of_birth <= ${cutoff}::date`,
     ];
+    // Public members can only discover Public profiles; Private profiles stay invisible to Public viewers.
+    if (viewerTier !== "PRIVATE") {
+      conditions.push(
+        Prisma.sql`COALESCE(s.account_type::text, u.find_love_profile_type::text) <> 'PRIVATE'`,
+      );
+    }
     if (input.city) conditions.push(Prisma.sql`p.city = ${input.city}`);
     if (input.gender)
       conditions.push(Prisma.sql`p.gender::text = ${input.gender}`);
@@ -389,11 +419,24 @@ export class FindLoveRepository {
         SELECT status, date_of_birth FROM age_verifications
         WHERE user_id = p.user_id ORDER BY submitted_at DESC, id DESC LIMIT 1
       ) v ON true
+      LEFT JOIN LATERAL (
+        SELECT account_type FROM service_subscriptions
+        WHERE user_id = p.user_id
+          AND service = 'FINDLOVE'
+          AND revoked_at IS NULL
+          AND starts_at <= ${now}
+          AND expires_at > ${now}
+        ORDER BY expires_at DESC LIMIT 1
+      ) s ON true
       WHERE ${Prisma.join(conditions, " AND ")}
     `;
+    const orderBy =
+      viewerTier === "PRIVATE"
+        ? Prisma.sql`ORDER BY CASE WHEN COALESCE(s.account_type::text, u.find_love_profile_type::text) = 'PRIVATE' THEN 0 ELSE 1 END, p.last_active_at DESC NULLS FIRST, p.created_at DESC, p.id`
+        : Prisma.sql`ORDER BY p.last_active_at DESC NULLS FIRST, p.created_at DESC, p.id`;
     const [ids, counts] = await Promise.all([
       this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-        SELECT p.id ${from} ORDER BY p.last_active_at DESC NULLS FIRST, p.created_at DESC, p.id
+        SELECT p.id ${from} ${orderBy}
         LIMIT ${input.take} OFFSET ${input.skip}
       `),
       this.prisma.$queryRaw<Array<{ total: number }>>(
@@ -408,6 +451,7 @@ export class FindLoveRepository {
               where: { moderationStatus: "approved" },
               orderBy: { position: "asc" },
             },
+            user: { select: { lastSeenAt: true } },
           },
         })
       : [];
@@ -435,13 +479,23 @@ export class FindLoveRepository {
   }
 
   async findConnectionBetween(profileA: string, profileB: string) {
-    return this.prisma.loveConnection.findFirst({
+    const pairWhere = {
+      OR: [
+        { fromProfileId: profileA, toProfileId: profileB },
+        { fromProfileId: profileB, toProfileId: profileA },
+      ],
+    };
+    const active = await this.prisma.loveConnection.findFirst({
       where: {
-        OR: [
-          { fromProfileId: profileA, toProfileId: profileB },
-          { fromProfileId: profileB, toProfileId: profileA },
-        ],
+        status: { in: ["PENDING", "ACCEPTED"] },
+        ...pairWhere,
       },
+      orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
+    });
+    if (active) return active;
+    return this.prisma.loveConnection.findFirst({
+      where: pairWhere,
+      orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
     });
   }
 
@@ -529,6 +583,7 @@ export class FindLoveRepository {
               where: { moderationStatus: "approved" },
               orderBy: { position: "asc" },
             },
+            user: { select: { lastSeenAt: true } },
           },
         },
         toProfile: {
@@ -537,6 +592,7 @@ export class FindLoveRepository {
               where: { moderationStatus: "approved" },
               orderBy: { position: "asc" },
             },
+            user: { select: { lastSeenAt: true } },
           },
         },
       },

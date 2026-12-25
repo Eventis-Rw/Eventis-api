@@ -159,6 +159,7 @@ export interface ReceiptRecord {
   id: string;
   messageId: string;
   participantId: string;
+  userId?: string;
   status: ReceiptStatus;
   deliveredAt: Date | null;
   readAt: Date | null;
