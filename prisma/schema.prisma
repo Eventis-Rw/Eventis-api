@@ -1652,8 +1652,9 @@ model OrganiserPlan {
   prices       Json                  @default("[]")
   name         String                @db.VarChar(120)
   interval     OrganiserPlanInterval
-  priceMinor   BigInt                @map("price_minor")
-  currency     String                @default("RWF") @db.Char(3)
+  priceMinor     BigInt                @map("price_minor")
+  vatRatePercent Float                 @default(0) @map("vat_rate_percent")
+  currency       String                @default("RWF") @db.Char(3)
   durationDays Int                   @map("duration_days")
   postQuota    Int?                  @map("post_quota")
   features     Json                  @default("[]")
@@ -2330,9 +2331,11 @@ model EventInstallmentAuditLog {
 
 /// Global organiser catalog configuration, with optimistic concurrency control.
 model OrganiserCatalogSettings {
-  id             String @id @default("global")
-  revision       Int    @default(0)
-  paymentMethods Json   @default("[\"mtn_momo\",\"airtel_money\"]") @map("payment_methods")
+  id             String  @id @default("global")
+  revision       Int     @default(0)
+  paymentMethods Json    @default("[\"mtn_momo\",\"airtel_money\"]") @map("payment_methods")
+  vatEnabled     Boolean @default(false) @map("vat_enabled")
+  vatRatePercent Float   @default(18) @map("vat_rate_percent")
 
   @@map("organiser_catalog_settings")
 }

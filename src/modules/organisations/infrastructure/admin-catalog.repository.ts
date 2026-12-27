@@ -39,6 +39,10 @@ export class AdminCatalogRepository {
         if (!rows.length)
           return {
             ...defaultOrganiserCatalog(),
+            vat: {
+              enabled: settings?.vatEnabled ?? false,
+              rate_percent: settings?.vatRatePercent ?? 18,
+            },
             revision: settings?.revision ?? 0,
           };
         const result: VersionedCatalog = {
@@ -49,6 +53,10 @@ export class AdminCatalogRepository {
             "mtn_momo",
             "airtel_money",
           ]) as OrganiserCatalog["payment_methods"],
+          vat: {
+            enabled: settings?.vatEnabled ?? false,
+            rate_percent: settings?.vatRatePercent ?? 18,
+          },
           plans: rows.map((row) => ({
             id: row.frontendId ?? row.id,
             name: row.name,
@@ -58,6 +66,7 @@ export class AdminCatalogRepository {
             badge: row.badge ?? "",
             active: row.active,
             recommended: row.recommended,
+            vat_rate_percent: row.vatRatePercent ?? 0,
             prices:
               Array.isArray(row.prices) && row.prices.length
                 ? (row.prices as unknown as OrganiserCatalog["plans"][number]["prices"])
@@ -111,6 +120,11 @@ export class AdminCatalogRepository {
             data: {
               revision: { increment: 1 },
               paymentMethods: catalog.payment_methods,
+              vatEnabled: Boolean(catalog.vat?.enabled),
+              vatRatePercent:
+                typeof catalog.vat?.rate_percent === "number"
+                  ? catalog.vat.rate_percent
+                  : 18,
             },
           });
           const existing = await tx.organiserPlan.findMany();
@@ -135,6 +149,10 @@ export class AdminCatalogRepository {
               recommended: plan.recommended,
               active: plan.active,
               priceMinor: BigInt(first.total),
+              vatRatePercent:
+                typeof plan.vat_rate_percent === "number"
+                  ? plan.vat_rate_percent
+                  : 0,
               currency: "RWF",
               postQuota: plan.interval === "post" ? first.quantity : null,
               durationDays:

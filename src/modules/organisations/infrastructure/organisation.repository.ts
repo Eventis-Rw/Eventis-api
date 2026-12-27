@@ -375,6 +375,17 @@ export class OrganisationRepository {
     });
   }
 
+  async getCatalogVat(): Promise<{ enabled: boolean; ratePercent: number }> {
+    const settings = await this.prisma.organiserCatalogSettings.findUnique({
+      where: { id: "global" },
+      select: { vatEnabled: true, vatRatePercent: true },
+    });
+    return {
+      enabled: settings?.vatEnabled ?? false,
+      ratePercent: settings?.vatRatePercent ?? 18,
+    };
+  }
+
   async listPlans(): Promise<OrganiserPlan[]> {
     return this.prisma.organiserPlan.findMany({
       where: { active: true },
@@ -756,6 +767,7 @@ export class OrganisationRepository {
         location: approvedApplication.location,
         website: approvedApplication.website,
         businessType: user.posterKind,
+        verificationStatus: "VERIFIED",
       },
     });
     await tx.organisationMember.create({ data: { organisationId: org.id, userId, role: "OWNER" } });

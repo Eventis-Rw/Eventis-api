@@ -314,6 +314,7 @@ export class OrganiserApplicationsService {
               location: app.location,
               website: app.website,
               businessType: applicant?.posterKind ?? "INDIVIDUAL",
+              verificationStatus: "VERIFIED",
             },
           });
           await tx.organisationMember.create({ data: { organisationId: org.id, userId: app.userId, role: "OWNER" } });

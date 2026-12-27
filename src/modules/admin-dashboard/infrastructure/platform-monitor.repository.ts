@@ -671,6 +671,7 @@ export class PlatformMonitorRepository {
             lastName: true,
             email: true,
             phone: true,
+            avatarUrl: true,
           },
         },
       },
@@ -680,10 +681,253 @@ export class PlatformMonitorRepository {
       eventId: c.eventId,
       userId: c.userId,
       authorName: userLabel(c.user),
+      authorAvatarUrl: this.resolveUrl(c.user.avatarUrl),
       body: c.body,
       deletedAt: c.deletedAt?.toISOString() ?? null,
       createdAt: c.createdAt.toISOString(),
     }));
+  }
+
+  async getEventInsights(eventId: string) {
+    const event = await this.db.event.findUnique({
+      where: { eventId },
+      select: {
+        eventId: true,
+        viewsCount: true,
+        ratingAvg: true,
+        reviewCount: true,
+      },
+    });
+    if (!event) throw AppError.notFound("Event");
+
+    const userSelect = {
+      id: true,
+      displayName: true,
+      firstName: true,
+      lastName: true,
+      username: true,
+      email: true,
+      phone: true,
+      avatarUrl: true,
+    } as const;
+
+    const [
+      likes,
+      likesCount,
+      comments,
+      commentsCount,
+      saves,
+      savesCount,
+      analyticsShares,
+      analyticsSharesCount,
+      chatShareMessages,
+      dailyStats,
+      reviews,
+      reports,
+    ] = await Promise.all([
+      this.db.eventLike.findMany({
+        where: { eventId },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+        include: { user: { select: userSelect } },
+      }),
+      this.db.eventLike.count({ where: { eventId } }),
+      this.db.eventComment.findMany({
+        where: { eventId },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+        include: { user: { select: userSelect } },
+      }),
+      this.db.eventComment.count({ where: { eventId, deletedAt: null } }),
+      this.db.savedEvent.findMany({
+        where: { eventId },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+        include: { user: { select: userSelect } },
+      }),
+      this.db.savedEvent.count({ where: { eventId } }),
+      this.db.analyticsEvent.findMany({
+        where: { eventId, type: "SHARE" },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+        include: { user: { select: userSelect } },
+      }),
+      this.db.analyticsEvent.count({ where: { eventId, type: "SHARE" } }),
+      this.db.message.findMany({
+        where: {
+          deletedAt: null,
+          content: { contains: `/event/${eventId}` },
+          conversation: { service: "EVENTIS" },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+        include: {
+          sender: { select: userSelect },
+          conversation: {
+            select: {
+              id: true,
+              type: true,
+              title: true,
+              participants: {
+                where: { status: "ACTIVE" },
+                take: 10,
+                include: { user: { select: userSelect } },
+              },
+            },
+          },
+        },
+      }),
+      this.db.eventStatDaily.findMany({
+        where: { eventId },
+        orderBy: { date: "asc" },
+        take: 60,
+      }),
+      this.db.review.findMany({
+        where: { eventId, deletedAt: null },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+        include: { user: { select: userSelect } },
+      }),
+      this.db.eventReport.findMany({
+        where: { eventId },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+        include: { reporter: { select: userSelect } },
+      }),
+    ]);
+
+    const chatShares = chatShareMessages.map((msg) => {
+      const isGroup = msg.conversation.type === "GROUP";
+      const otherParticipant = !isGroup
+        ? msg.conversation.participants.find((p) => p.userId !== msg.senderId)?.user
+        : undefined;
+      return {
+        id: `chat:${msg.id}`,
+        channel: isGroup ? ("GROUP_CHAT" as const) : ("DIRECT_CHAT" as const),
+        sharerId: msg.senderId,
+        sharerName: userLabel(msg.sender),
+        sharerAvatarUrl: this.resolveUrl(msg.sender.avatarUrl),
+        sharedWithId: isGroup ? msg.conversation.id : (otherParticipant?.id ?? null),
+        sharedWithName: isGroup
+          ? (msg.conversation.title || "Group chat")
+          : otherParticipant
+            ? userLabel(otherParticipant)
+            : "Direct chat",
+        sharedWithType: isGroup ? ("GROUP" as const) : ("USER" as const),
+        source: isGroup ? "Eventis group chat" : "Eventis direct chat",
+        createdAt: msg.createdAt.toISOString(),
+      };
+    });
+
+    // Avoid double-counting analytics SHARE pings that happened within 15s of an in-chat share by the same user.
+    const externalShares = analyticsShares
+      .filter((entry) => {
+        if (!entry.userId) return true;
+        const ts = entry.createdAt.getTime();
+        return !chatShareMessages.some(
+          (msg) =>
+            msg.senderId === entry.userId &&
+            Math.abs(msg.createdAt.getTime() - ts) <= 15_000,
+        );
+      })
+      .map((entry) => ({
+        id: `share:${entry.id}`,
+        channel: "EXTERNAL" as const,
+        sharerId: entry.userId,
+        sharerName: entry.user ? userLabel(entry.user) : "Guest / Unauthenticated",
+        sharerAvatarUrl: entry.user ? this.resolveUrl(entry.user.avatarUrl) : null,
+        sharedWithId: null as string | null,
+        sharedWithName: entry.source ? `External (${entry.source})` : "External share sheet",
+        sharedWithType: "EXTERNAL" as const,
+        source: entry.source ?? "share_sheet",
+        createdAt: entry.createdAt.toISOString(),
+      }));
+
+    const combinedShares = [...chatShares, ...externalShares].sort(
+      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt),
+    );
+
+    const dailyAgg = dailyStats.reduce(
+      (acc, row) => ({
+        impressions: acc.impressions + row.impressions,
+        views: acc.views + row.views,
+        clicks: acc.clicks + row.clicks,
+        saves: acc.saves + row.saves,
+        shares: acc.shares + row.shares,
+        websiteClicks: acc.websiteClicks + row.websiteClicks,
+      }),
+      { impressions: 0, views: 0, clicks: 0, saves: 0, shares: 0, websiteClicks: 0 },
+    );
+
+    return {
+      eventId,
+      totals: {
+        views: Math.max(event.viewsCount, dailyAgg.views),
+        impressions: dailyAgg.impressions,
+        clicks: dailyAgg.clicks,
+        websiteClicks: dailyAgg.websiteClicks,
+        likes: likesCount,
+        comments: commentsCount,
+        saves: Math.max(savesCount, dailyAgg.saves),
+        shares: Math.max(combinedShares.length, analyticsSharesCount, dailyAgg.shares),
+        reviews: reviews.length,
+        ratingAvg: Number(event.ratingAvg ?? 0),
+        reports: reports.length,
+      },
+      daily: dailyStats.map((row) => ({
+        date: row.date.toISOString().slice(0, 10),
+        impressions: row.impressions,
+        views: row.views,
+        clicks: row.clicks,
+        saves: row.saves,
+        shares: row.shares,
+        websiteClicks: row.websiteClicks,
+      })),
+      likes: likes.map((l) => ({
+        id: l.id,
+        userId: l.userId,
+        name: userLabel(l.user),
+        username: l.user.username,
+        avatarUrl: this.resolveUrl(l.user.avatarUrl),
+        createdAt: l.createdAt.toISOString(),
+      })),
+      comments: comments.map((c) => ({
+        id: c.id,
+        eventId: c.eventId,
+        userId: c.userId,
+        authorName: userLabel(c.user),
+        authorAvatarUrl: this.resolveUrl(c.user.avatarUrl),
+        body: c.body,
+        deletedAt: c.deletedAt?.toISOString() ?? null,
+        createdAt: c.createdAt.toISOString(),
+      })),
+      saves: saves.map((s) => ({
+        userId: s.userId,
+        name: userLabel(s.user),
+        username: s.user.username,
+        avatarUrl: this.resolveUrl(s.user.avatarUrl),
+        createdAt: s.createdAt.toISOString(),
+      })),
+      shares: combinedShares,
+      reviews: reviews.map((r) => ({
+        id: r.id,
+        userId: r.userId,
+        authorName: userLabel(r.user),
+        authorAvatarUrl: this.resolveUrl(r.user.avatarUrl),
+        rating: r.rating,
+        comment: r.comment,
+        createdAt: r.createdAt.toISOString(),
+      })),
+      reports: reports.map((r) => ({
+        id: r.id,
+        reporterId: r.reporterId,
+        reporterName: userLabel(r.reporter),
+        reason: r.reason,
+        details: r.details,
+        status: r.status,
+        createdAt: r.createdAt.toISOString(),
+      })),
+    };
   }
 
   async deleteEventComment(
@@ -927,6 +1171,29 @@ export class PlatformMonitorRepository {
     });
   }
 
+  async recordBookingTicketsResent(input: {
+    orderId: string;
+    orderCode: string;
+    actorId: string;
+    sentTo: string;
+    passCount: number;
+  }) {
+    await this.db.auditLog.create({
+      data: {
+        actorId: input.actorId,
+        actorRole: "admin",
+        action: "booking.tickets.resend",
+        subjectType: "TicketOrder",
+        subjectId: input.orderId,
+        changes: {
+          orderCode: input.orderCode,
+          sentTo: input.sentTo,
+          passCount: input.passCount,
+        },
+      },
+    });
+  }
+
   async listStories(includeExpired = true, limit = 150) {
     const now = this.clock.now();
     const rows = await this.db.status.findMany({
@@ -975,6 +1242,144 @@ export class PlatformMonitorRepository {
         expiresAt: row.expiresAt.toISOString(),
         createdAt: row.createdAt.toISOString(),
       })),
+    };
+  }
+
+  async getStoryInsights(storyId: string) {
+    const now = this.clock.now();
+    const story = await this.db.status.findUnique({
+      where: { id: storyId },
+      include: {
+        user: {
+          select: {
+            id: true,
+            displayName: true,
+            firstName: true,
+            lastName: true,
+            username: true,
+            email: true,
+            phone: true,
+            avatarUrl: true,
+          },
+        },
+        organisation: { select: { id: true, name: true } },
+        event: { select: { eventId: true, title: true } },
+      },
+    });
+    if (!story) throw AppError.notFound("Story");
+
+    const [viewRows, replyMessages] = await Promise.all([
+      this.db.statusView.findMany({
+        where: { statusId: storyId },
+        orderBy: { viewedAt: "desc" },
+        take: 1000,
+        include: {
+          viewer: {
+            select: {
+              id: true,
+              displayName: true,
+              firstName: true,
+              lastName: true,
+              username: true,
+              email: true,
+              phone: true,
+              avatarUrl: true,
+            },
+          },
+        },
+      }),
+      this.db.message.findMany({
+        where: {
+          deletedAt: null,
+          OR: [
+            { storyReply: { path: ["storyId"], equals: storyId } },
+            { content: { contains: `"storyId":"${storyId}"` } },
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        take: 300,
+        include: {
+          sender: {
+            select: {
+              id: true,
+              displayName: true,
+              firstName: true,
+              lastName: true,
+              username: true,
+              email: true,
+              phone: true,
+              avatarUrl: true,
+            },
+          },
+        },
+      }),
+    ]);
+
+    const replies = replyMessages.map((msg) => {
+      const snap =
+        msg.storyReply && typeof msg.storyReply === "object"
+          ? (msg.storyReply as Record<string, unknown>)
+          : null;
+      const reaction =
+        typeof snap?.reaction === "string" && snap.reaction.trim()
+          ? snap.reaction.trim()
+          : null;
+      // Strip any legacy encoded prefix from text content if present
+      let text = (msg.content ?? "").trim();
+      const markerIdx = text.indexOf("\n");
+      if (text.startsWith("__EVENTIS_STORY_REPLY__") && markerIdx !== -1) {
+        text = text.slice(markerIdx + 1).trim();
+      } else if (text.startsWith("__EVENTIS_STORY_REPLY__")) {
+        text = "";
+      }
+      return {
+        id: msg.id,
+        userId: msg.senderId,
+        senderName: userLabel(msg.sender),
+        senderAvatarUrl: this.resolveUrl(msg.sender.avatarUrl),
+        reaction,
+        text: text || null,
+        createdAt: msg.createdAt.toISOString(),
+      };
+    });
+
+    const reactionsCount = replies.filter((r) => Boolean(r.reaction)).length;
+    const textRepliesCount = replies.filter((r) => Boolean(r.text)).length;
+
+    return {
+      story: {
+        id: story.id,
+        userId: story.userId,
+        authorName: userLabel(story.user),
+        authorAvatarUrl: this.resolveUrl(story.user.avatarUrl),
+        organisationId: story.organisation?.id ?? null,
+        organisationName: story.organisation?.name ?? null,
+        eventId: story.event?.eventId ?? null,
+        eventTitle: story.event?.title ?? null,
+        mediaUrl: this.resolveUrl(story.mediaUrl),
+        mediaType: story.mediaType,
+        caption: story.caption,
+        background: story.background,
+        fit: story.fit,
+        viewsCount: viewRows.length,
+        isExpired: story.expiresAt <= now,
+        expiresAt: story.expiresAt.toISOString(),
+        createdAt: story.createdAt.toISOString(),
+      },
+      totals: {
+        views: viewRows.length,
+        replies: textRepliesCount,
+        reactions: reactionsCount,
+        interactions: replies.length,
+      },
+      viewers: viewRows.map((row) => ({
+        userId: row.viewerId,
+        name: userLabel(row.viewer),
+        username: row.viewer.username,
+        avatarUrl: this.resolveUrl(row.viewer.avatarUrl),
+        viewedAt: row.viewedAt.toISOString(),
+      })),
+      replies,
     };
   }
 

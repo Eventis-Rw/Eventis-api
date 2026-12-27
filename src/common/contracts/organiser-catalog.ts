@@ -15,11 +15,19 @@ export interface OrganiserPlan {
   recommended: boolean;
   active: boolean;
   prices: PlanPrice[];
+  /** Optional per-plan VAT percentage added at checkout (0–50). */
+  vat_rate_percent?: number;
+}
+export interface OrganiserVatConfig {
+  enabled: boolean;
+  /** Whole or decimal percentage added at checkout (exclusive), e.g. 18 for 18% VAT. */
+  rate_percent: number;
 }
 export interface OrganiserCatalog {
   version: 1;
   currency: "RWF";
   payment_methods: OrganiserPaymentMethod[];
+  vat?: OrganiserVatConfig;
   plans: OrganiserPlan[];
 }
 // Starting prices and stable IDs match Eventis-mobile-app/services/organiserService.ts.
@@ -29,6 +37,7 @@ export function defaultOrganiserCatalog(): OrganiserCatalog {
     version: 1,
     currency: "RWF",
     payment_methods: ["mtn_momo", "airtel_money"],
+    vat: { enabled: false, rate_percent: 18 },
     plans: [
       {
         id: "organiser_post",
@@ -192,6 +201,44 @@ export function validateOrganiserPlan(plan: OrganiserPlan): void {
       `${plan.name}: prices must be whole RWF amounts from 1 to 1,000,000,000.`,
     );
   }
+  if (plan.vat_rate_percent !== undefined) {
+    check(
+      typeof plan.vat_rate_percent === "number" &&
+        Number.isFinite(plan.vat_rate_percent) &&
+        plan.vat_rate_percent >= 0 &&
+        plan.vat_rate_percent <= 50,
+      `${plan.name}: VAT rate must be a number between 0% and 50%.`,
+    );
+  }
+}
+export function resolvePlanVatRate(
+  plan: Pick<OrganiserPlan, "vat_rate_percent">,
+  catalogVat?: OrganiserVatConfig,
+): number {
+  if (typeof plan.vat_rate_percent === "number" && Number.isFinite(plan.vat_rate_percent)) {
+    return plan.vat_rate_percent > 0 ? plan.vat_rate_percent : 0;
+  }
+  return catalogVat?.enabled && catalogVat.rate_percent > 0 ? catalogVat.rate_percent : 0;
+}
+export function calculateVat(
+  subtotal: number,
+  vat?: OrganiserVatConfig,
+): {
+  subtotal: number;
+  vatRatePercent: number;
+  vatAmount: number;
+  total: number;
+} {
+  if (!vat?.enabled || vat.rate_percent <= 0) {
+    return { subtotal, vatRatePercent: 0, vatAmount: 0, total: subtotal };
+  }
+  const vatAmount = Math.round((subtotal * vat.rate_percent) / 100);
+  return {
+    subtotal,
+    vatRatePercent: vat.rate_percent,
+    vatAmount,
+    total: subtotal + vatAmount,
+  };
 }
 export function validateOrganiserCatalog(catalog: OrganiserCatalog): void {
   check(
@@ -208,6 +255,19 @@ export function validateOrganiserCatalog(catalog: OrganiserCatalog): void {
       ),
     "Select at least one supported payment method.",
   );
+  if (catalog.vat !== undefined) {
+    check(
+      typeof catalog.vat.enabled === "boolean",
+      "VAT enabled flag must be true or false.",
+    );
+    check(
+      typeof catalog.vat.rate_percent === "number" &&
+        Number.isFinite(catalog.vat.rate_percent) &&
+        catalog.vat.rate_percent >= 0 &&
+        catalog.vat.rate_percent <= 50,
+      "VAT rate must be a number between 0% and 50%.",
+    );
+  }
   check(
     Array.isArray(catalog.plans) &&
       catalog.plans.length > 0 &&
@@ -230,9 +290,17 @@ export function organiserPurchase(
   validateOrganiserPlan(plan);
   const price = plan.prices.find((p) => p.quantity === quantity);
   check(price, "Select an available post quantity or subscription duration.");
+  const rate = resolvePlanVatRate(plan, catalog.vat);
+  const breakdown = calculateVat(
+    price.total,
+    rate > 0 ? { enabled: true, rate_percent: rate } : undefined,
+  );
   return {
     plan,
-    total: price.total,
+    subtotal: breakdown.subtotal,
+    vatRatePercent: breakdown.vatRatePercent,
+    vatAmount: breakdown.vatAmount,
+    total: breakdown.total,
     quantity,
     entitlement: planEntitlement(plan, quantity),
   };

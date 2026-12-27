@@ -6,6 +6,7 @@ import { PrismaModule } from "../../infrastructure/database/prisma.module.js";
 import { StorageModule } from "../../infrastructure/storage/storage.module.js";
 import { ChatModule } from "../chat/index.js";
 import { PlatformModule } from "../platform/index.js";
+import { TicketingModule } from "../ticketing/index.js";
 
 import { AdminDashboardController } from "./api/admin-dashboard.controller.js";
 import { ChatManagementController } from "./api/chat-management.controller.js";
@@ -20,7 +21,7 @@ import { ConsoleSettingsRepository } from "./infrastructure/console-settings.rep
 import { PlatformMonitorRepository } from "./infrastructure/platform-monitor.repository.js";
 
 @Module({
-  imports: [PrismaModule, StorageModule, PlatformModule, ChatModule],
+  imports: [PrismaModule, StorageModule, PlatformModule, ChatModule, TicketingModule],
   controllers: [
     AdminDashboardController,
     ConsoleSettingsController,

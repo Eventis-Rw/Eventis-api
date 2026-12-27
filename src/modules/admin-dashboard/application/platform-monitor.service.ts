@@ -7,6 +7,7 @@ import type {
   UserRole,
 } from "@prisma/client";
 
+import { TicketCheckoutService } from "../../ticketing/index.js";
 import {
   PlatformMonitorRepository,
   type ActivityCategory,
@@ -14,7 +15,10 @@ import {
 
 @Injectable()
 export class PlatformMonitorService {
-  constructor(private readonly repo: PlatformMonitorRepository) {}
+  constructor(
+    private readonly repo: PlatformMonitorRepository,
+    private readonly ticketCheckout: TicketCheckoutService,
+  ) {}
 
   listEnrichedUsers() {
     return this.repo.listEnrichedUsers();
@@ -76,6 +80,10 @@ export class PlatformMonitorService {
     return this.repo.listEventComments(eventId);
   }
 
+  getEventInsights(eventId: string) {
+    return this.repo.getEventInsights(eventId);
+  }
+
   deleteEventComment(
     eventId: string,
     commentId: string,
@@ -93,8 +101,28 @@ export class PlatformMonitorService {
     return this.repo.refundBooking(orderId, actorId, reason);
   }
 
+  async resendBookingTickets(
+    orderId: string,
+    actorId: string,
+    email?: string | undefined,
+  ) {
+    const result = await this.ticketCheckout.resendOrderTicketsByAdmin(orderId, email);
+    await this.repo.recordBookingTicketsResent({
+      orderId: result.orderId,
+      orderCode: result.orderCode,
+      actorId,
+      sentTo: result.sentTo,
+      passCount: result.passCount,
+    });
+    return result;
+  }
+
   listStories(includeExpired?: boolean, limit?: number) {
     return this.repo.listStories(includeExpired, limit);
+  }
+
+  getStoryInsights(storyId: string) {
+    return this.repo.getStoryInsights(storyId);
   }
 
   deleteStory(storyId: string, actorId: string, reason: string) {

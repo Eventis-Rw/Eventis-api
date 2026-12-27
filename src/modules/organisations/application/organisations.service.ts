@@ -358,9 +358,43 @@ export class OrganisationsService {
     return toBusinessVerification(row);
   }
 
+  private resolvePlanVatRate(
+    planVatRatePercent: number | null | undefined,
+    catalogVat: { enabled: boolean; ratePercent: number },
+  ): number {
+    if (typeof planVatRatePercent === "number" && planVatRatePercent > 0) {
+      return planVatRatePercent;
+    }
+    return catalogVat.enabled && catalogVat.ratePercent > 0
+      ? catalogVat.ratePercent
+      : 0;
+  }
+
+  private computeVatMinor(subtotalMinor: bigint, vatRatePercent: number): bigint {
+    if (vatRatePercent <= 0) return 0n;
+    return BigInt(Math.round((Number(subtotalMinor) * vatRatePercent) / 100));
+  }
+
   async listPlans() {
+    const [plans, vat] = await Promise.all([
+      this.organisations.listPlans(),
+      this.organisations.getCatalogVat(),
+    ]);
     return {
-      items: (await this.organisations.listPlans()).map(toPlanResponse),
+      vat: { enabled: vat.enabled, ratePercent: vat.ratePercent },
+      items: plans.map((plan) => {
+        const base = toPlanResponse(plan);
+        const rate = this.resolvePlanVatRate(plan.vatRatePercent, vat);
+        const vatAmountMinor = this.computeVatMinor(plan.priceMinor, rate);
+        const totalMinor = plan.priceMinor + vatAmountMinor;
+        return {
+          ...base,
+          subtotalMinor: plan.priceMinor.toString(),
+          vatRatePercent: rate,
+          vatAmountMinor: vatAmountMinor.toString(),
+          totalMinor: totalMinor.toString(),
+        };
+      }),
     };
   }
 
@@ -467,6 +501,11 @@ export class OrganisationsService {
       };
     }
 
+    const vat = await this.organisations.getCatalogVat();
+    const vatRatePercent = this.resolvePlanVatRate(plan.vatRatePercent, vat);
+    const vatAmountMinor = this.computeVatMinor(plan.priceMinor, vatRatePercent);
+    const totalMinor = plan.priceMinor + vatAmountMinor;
+
     // Buying a plan while already subscribed is allowed: it's a switch, and
     // activating this one later will supersede the current ACTIVE plan (see
     // OrganisationRepository.activateSubscription/activateFromManualPayment).
@@ -475,7 +514,7 @@ export class OrganisationsService {
       planId: plan.id,
       paymentMethod: input.paymentMethod,
       phoneNumber,
-      amountMinor: plan.priceMinor,
+      amountMinor: totalMinor,
       currency: plan.currency,
       provider: mode === "AUTOMATIC" ? "paypack_subscriptions" : "manual",
       expiresAt: new Date(
@@ -504,7 +543,7 @@ export class OrganisationsService {
     try {
       const providerResult = await this.paypackProvider.requestPayment({
         reference: result.paymentReference,
-        amountMinor: plan.priceMinor,
+        amountMinor: totalMinor,
         currency: plan.currency,
         paymentMethod: input.paymentMethod,
         phoneNumber,
@@ -818,14 +857,24 @@ export class OrganisationsService {
 
   /** For a caller (e.g. the manual-payments review flow) that needs an active plan's real terms, never the client's. */
   async getActivePlan(id: string) {
-    const plan = await this.organisations.findPlan(id);
+    const [plan, vat] = await Promise.all([
+      this.organisations.findPlan(id),
+      this.organisations.getCatalogVat(),
+    ]);
     if (!plan || !plan.active) throw AppError.notFound("That organiser plan");
+    const vatRatePercent = this.resolvePlanVatRate(plan.vatRatePercent, vat);
+    const vatAmountMinor = this.computeVatMinor(plan.priceMinor, vatRatePercent);
+    const totalMinor = plan.priceMinor + vatAmountMinor;
     return {
       id: plan.id,
       name: plan.name,
       interval: plan.interval,
       durationDays: plan.durationDays,
       priceMinor: plan.priceMinor,
+      subtotalMinor: plan.priceMinor,
+      vatRatePercent,
+      vatAmountMinor,
+      totalMinor,
       currency: plan.currency,
       postQuota: plan.postQuota,
     };

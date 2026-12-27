@@ -59,6 +59,11 @@ const reasonSchema = z
     reason: z.string().trim().min(1).max(500),
   })
   .strict();
+const resendTicketsSchema = z
+  .object({
+    email: z.string().trim().email().max(255).optional(),
+  })
+  .strict();
 const storiesQuerySchema = z.object({
   includeExpired: z
     .enum(["true", "false"])
@@ -196,6 +201,12 @@ export class PlatformMonitorController {
     return { items: await this.monitor.listEventComments(p.id) };
   }
 
+  @ConsoleAccess("events:read")
+  @Get("events/:id/insights")
+  eventInsights(@Param(zodPipe(idParam)) p: z.infer<typeof idParam>) {
+    return this.monitor.getEventInsights(p.id);
+  }
+
   @ConsoleAccess("events:manage")
   @Delete("events/:id/comments/:commentId")
   deleteEventComment(
@@ -241,6 +252,21 @@ export class PlatformMonitorController {
     );
   }
 
+  @ConsoleAccess("bookings:manage")
+  @Post("bookings/:id/resend-tickets")
+  @HttpCode(200)
+  resendBookingTickets(
+    @Param(zodPipe(idParam)) p: z.infer<typeof idParam>,
+    @Body(zodPipe(resendTicketsSchema)) body: z.infer<typeof resendTicketsSchema>,
+    @CurrentUser() actor: AuthenticatedUser | undefined,
+  ) {
+    return this.monitor.resendBookingTickets(
+      p.id,
+      requireActor(actor).userId,
+      body.email,
+    );
+  }
+
   // ---------- Stories / Statuses ----------
 
   @ConsoleAccess("stories:manage")
@@ -250,6 +276,12 @@ export class PlatformMonitorController {
     query: z.infer<typeof storiesQuerySchema>,
   ) {
     return this.monitor.listStories(query.includeExpired, query.limit);
+  }
+
+  @ConsoleAccess("stories:manage")
+  @Get("stories/:id/insights")
+  storyInsights(@Param(zodPipe(idParam)) p: z.infer<typeof idParam>) {
+    return this.monitor.getStoryInsights(p.id);
   }
 
   @ConsoleAccess("stories:manage")
