@@ -177,4 +177,14 @@ export class AdminManualPaymentsController {
     const row = await this.payments.reject(actor.userId, params.id, body.rejection_reason);
     return toManualPaymentSubmissionResponse(row);
   }
+
+  @Post(":id/reopen")
+  async reopen(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Param(zodPipe(idParam)) params: z.infer<typeof idParam>,
+  ) {
+    const actor = requireUser(user);
+    const row = await this.payments.reopen(actor.userId, params.id);
+    return toManualPaymentSubmissionResponse(row);
+  }
 }

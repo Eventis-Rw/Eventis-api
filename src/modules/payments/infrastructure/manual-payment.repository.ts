@@ -437,6 +437,69 @@ export class ManualPaymentRepository {
       : this.prisma.$transaction(resolve);
   }
 
+  /**
+   * Restores a REJECTED manual payment submission back to PENDING so an admin
+   * can re-review and approve it. Enforces the one-open-submission-per-user
+   * invariant and records an audit log entry.
+   */
+  async reopen(input: {
+    id: string;
+    actorId: string;
+  }): Promise<
+    | { ok: true; submission: ManualPaymentSubmission }
+    | { ok: false; reason: "not_found" | "not_rejected" | "open_exists" }
+  > {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.manualPaymentSubmission.findUnique({
+        where: { id: input.id },
+      });
+      if (!existing) return { ok: false, reason: "not_found" };
+      if (existing.status !== "REJECTED") {
+        return { ok: false, reason: "not_rejected" };
+      }
+
+      const otherOpen = await tx.manualPaymentSubmission.findFirst({
+        where: {
+          userId: existing.userId,
+          platform: existing.platform,
+          status: { in: [...OPEN_MANUAL_PAYMENT_STATUSES] },
+          id: { not: existing.id },
+        },
+        select: { id: true },
+      });
+      if (otherOpen) return { ok: false, reason: "open_exists" };
+
+      const updated = await tx.manualPaymentSubmission.update({
+        where: { id: existing.id },
+        data: {
+          status: "PENDING",
+          reviewedBy: null,
+          reviewedAt: null,
+          rejectionReason: null,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: input.actorId,
+          actorRole: "admin",
+          action: `${updated.platform === "FINDLOVE" ? "findlove.admin" : "eventis"}.manual_payment.reopened`,
+          subjectType: "ManualPayment",
+          subjectId: updated.id,
+          changes: {
+            target: updated.reference,
+            reason: "Rejected payment restored to pending review",
+            details: `${updated.currency} ${updated.amountMinor.toString()}`,
+            platform: updated.platform,
+            userId: updated.userId,
+          },
+        },
+      });
+
+      return { ok: true, submission: toSubmissionDomain(updated) };
+    });
+  }
+
   transaction<T>(
     action: (tx: Prisma.TransactionClient) => Promise<T>,
   ): Promise<T> {

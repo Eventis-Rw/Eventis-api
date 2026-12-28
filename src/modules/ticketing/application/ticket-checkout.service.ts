@@ -620,6 +620,60 @@ export class TicketCheckoutService {
     return refunded;
   }
 
+  async resendOrderTicketsByAdmin(
+    orderId: string,
+    overrideEmail?: string | undefined,
+  ): Promise<{
+    orderId: string;
+    orderCode: string;
+    sentTo: string;
+    passCount: number;
+  }> {
+    const existing = await this.repo.findOrderWithPasses(orderId);
+    if (!existing) throw AppError.notFound("Ticket order");
+
+    if (existing.order.status !== "CONFIRMED") {
+      throw AppError.validation({
+        status: ["Only confirmed ticket orders can be resent to an attendee's email"],
+      });
+    }
+
+    const activePasses = existing.passes.filter((p) => p.status !== "CANCELLED");
+    if (activePasses.length === 0) {
+      throw AppError.validation({
+        passes: ["This order has no active ticket passes to send"],
+      });
+    }
+
+    const event = await this.repo.findEventForTicketing(existing.order.eventId);
+    if (!event) throw AppError.notFound("Event");
+
+    const user = await this.repo.findUserContact(existing.order.userId);
+    const targetEmail =
+      overrideEmail?.trim() ||
+      existing.order.deliveryEmail?.trim() ||
+      user?.email?.trim() ||
+      "";
+    if (!targetEmail) {
+      throw AppError.validation({
+        email: ["Enter a valid recipient email address for this booking"],
+      });
+    }
+
+    await this.emails.sendOrderConfirmation({
+      order: { ...existing.order, deliveryEmail: targetEmail },
+      passes: activePasses,
+      event,
+    });
+
+    return {
+      orderId: existing.order.id,
+      orderCode: existing.order.orderCode,
+      sentTo: targetEmail,
+      passCount: activePasses.length,
+    };
+  }
+
   private makePassBuilder(event: TicketingEventSnapshot): PassBuilder {
     const expiresAtUnix = ticketQrExpiryUnix(event.endDate ?? event.startDate);
     const keyVersion = this.env.TICKET_SIGNING_KEY_VERSION;

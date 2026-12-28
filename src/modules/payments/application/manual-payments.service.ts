@@ -161,13 +161,16 @@ export class ManualPaymentsService {
         input.organiserPlanId,
       );
       organiserPlanId = plan.id;
-      amountMinor = plan.priceMinor;
+      amountMinor = plan.totalMinor;
       currency = plan.currency;
       planSnapshot = {
         name: plan.name,
         durationDays: plan.durationDays,
         interval: plan.interval,
         postQuota: plan.postQuota,
+        subtotalMinor: plan.subtotalMinor.toString(),
+        vatRatePercent: plan.vatRatePercent,
+        vatAmountMinor: plan.vatAmountMinor.toString(),
       };
     }
 
@@ -314,18 +317,24 @@ export class ManualPaymentsService {
             tx,
           );
         } else {
-          if (typeof verifiedTransactionId !== "string" || !/^[A-Za-z0-9-]{4,160}$/.test(verifiedTransactionId.trim())) {
-            throw AppError.validation({ verified_transaction_id: ["Enter the provider transaction ID you verified."] });
+          if (typeof verifiedTransactionId === "string" && verifiedTransactionId.trim().length > 0) {
+            if (!/^[A-Za-z0-9-]{4,160}$/.test(verifiedTransactionId.trim())) {
+              throw AppError.validation({ verified_transaction_id: ["Enter a valid provider transaction ID."] });
+            }
+            const transactionId = verifiedTransactionId.trim().toUpperCase();
+            const duplicate = await tx.manualPaymentSubmission.findFirst({
+              where: {
+                verifiedProvider: submission.paymentMethodSnapshot.provider,
+                verifiedTransactionId: transactionId,
+                id: { not: submission.id },
+              },
+            });
+            if (duplicate) throw AppError.conflict(ERROR_CODES.VALIDATION_FAILED, "This provider transaction has already been used.");
+            await tx.manualPaymentSubmission.update({
+              where: { id: submission.id },
+              data: { verifiedProvider: submission.paymentMethodSnapshot.provider, verifiedTransactionId: transactionId },
+            });
           }
-          const transactionId = verifiedTransactionId.trim().toUpperCase();
-          const duplicate = await tx.manualPaymentSubmission.findFirst({
-            where: { verifiedProvider: submission.paymentMethodSnapshot.provider, verifiedTransactionId: transactionId },
-          });
-          if (duplicate) throw AppError.conflict(ERROR_CODES.VALIDATION_FAILED, "This provider transaction has already been used.");
-          await tx.manualPaymentSubmission.update({
-            where: { id: submission.id },
-            data: { verifiedProvider: submission.paymentMethodSnapshot.provider, verifiedTransactionId: transactionId },
-          });
           if (!submission.organiserPlanId)
             throw AppError.validation({
               organiserPlanId: ["That organiser plan is unavailable."],
@@ -459,5 +468,28 @@ export class ManualPaymentsService {
     }
 
     return resolved;
+  }
+
+  async reopen(
+    adminUserId: string,
+    id: string,
+  ): Promise<ManualPaymentSubmission> {
+    const result = await this.repo.reopen({ id, actorId: adminUserId });
+    if (!result.ok) {
+      if (result.reason === "not_found") {
+        throw AppError.notFound("That payment");
+      }
+      if (result.reason === "open_exists") {
+        throw AppError.conflict(
+          ERROR_CODES.VALIDATION_FAILED,
+          "This user already has another pending payment awaiting review.",
+        );
+      }
+      throw AppError.conflict(
+        ERROR_CODES.VALIDATION_FAILED,
+        "Only rejected payments can be restored to pending.",
+      );
+    }
+    return result.submission;
   }
 }
