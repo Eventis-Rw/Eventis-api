@@ -33,6 +33,38 @@ const LIVE_KEEPALIVE_MS = 120_000;
  */
 export const GROUP_CALL_ROOM_RE = /^ev1-[va]-[a-z0-9]{12,40}$/;
 
+const LIVE_ROOM_ID_RE = /^eventis-live-[0-9a-f-]{36}$/;
+
+type LiveKitTrackInfo = {
+  type?: number | string;
+  muted?: boolean;
+};
+
+type LiveKitParticipantInfo = {
+  sid?: string;
+  identity?: string;
+  name?: string;
+  joined_at?: number | string;
+  permission?: {
+    can_publish?: boolean;
+    can_subscribe?: boolean;
+    can_publish_data?: boolean;
+  };
+  tracks?: LiveKitTrackInfo[];
+};
+
+export type AdminLiveParticipantAction =
+  | "remove_from_stage"
+  | "mute_chat"
+  | "unmute_chat"
+  | "kick"
+  | "block";
+
+function extractUserIdFromIdentity(identity: string): string | null {
+  const match = /^(?:host|viewer|caller)-([0-9a-f-]{36})$/i.exec(identity);
+  return match?.[1] ?? null;
+}
+
 type Room = Parameters<LiveDirectoryService["listing"]>[0];
 
 @Injectable()
@@ -121,7 +153,7 @@ export class LiveService {
     };
   }
   async forceEndRoom(id: string, actorId: string, reason: string) {
-    if (!/^eventis-live-[0-9a-f-]{36}$/.test(id) && !GROUP_CALL_ROOM_RE.test(id)) {
+    if (!LIVE_ROOM_ID_RE.test(id) && !GROUP_CALL_ROOM_RE.test(id)) {
       throw AppError.validation({ id: ["Invalid live room identifier"] });
     }
     if (this.configured()) {
@@ -137,6 +169,263 @@ export class LiveService {
       },
     });
     return { ok: true, id };
+  }
+
+  async getAdminRoomDetails(id: string) {
+    const isBroadcast = LIVE_ROOM_ID_RE.test(id);
+    const isGroupCall = GROUP_CALL_ROOM_RE.test(id);
+    if (!isBroadcast && !isGroupCall) {
+      throw AppError.validation({ id: ["Invalid live room identifier"] });
+    }
+    if (!this.configured()) {
+      throw AppError.forbidden("Live broadcasting is not configured yet.");
+    }
+
+    const [listing, participantsRes] = await Promise.all([
+      isBroadcast ? this.room(id) : Promise.resolve(null),
+      this.call<{ participants?: LiveKitParticipantInfo[] }>(
+        "ListParticipants",
+        { room: id },
+        id,
+      ).catch(() => ({ participants: [] })),
+    ]);
+
+    const rawParticipants = participantsRes.participants ?? [];
+    const userIds = [
+      ...new Set(
+        rawParticipants
+          .map((p) => (p.identity ? extractUserIdFromIdentity(p.identity) : null))
+          .filter((uid): uid is string => Boolean(uid)),
+      ),
+    ];
+
+    const users = userIds.length
+      ? await this.db.user.findMany({
+          where: { id: { in: userIds } },
+          select: {
+            id: true,
+            displayName: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            phone: true,
+            avatarUrl: true,
+          },
+        })
+      : [];
+    const userById = new Map(users.map((u) => [u.id, u]));
+
+    const participants = rawParticipants
+      .filter((p): p is LiveKitParticipantInfo & { identity: string } =>
+        Boolean(p.identity),
+      )
+      .map((p) => {
+        const userId = extractUserIdFromIdentity(p.identity);
+        const user = userId ? userById.get(userId) : undefined;
+        const fullName = user
+          ? user.displayName ||
+            [user.firstName, user.lastName].filter(Boolean).join(" ") ||
+            user.email ||
+            user.phone ||
+            p.name ||
+            "Participant"
+          : p.name || p.identity;
+
+        const isHost =
+          p.identity.startsWith("host-") ||
+          Boolean(listing && userId && listing.host.id === userId);
+        const canPublish = Boolean(p.permission?.can_publish);
+        const canPublishData = p.permission?.can_publish_data !== false;
+
+        const role: "host" | "cohost" | "viewer" | "caller" = isGroupCall
+          ? "caller"
+          : isHost
+            ? "host"
+            : canPublish
+              ? "cohost"
+              : "viewer";
+
+        const joinedSec = Number(p.joined_at ?? 0);
+        const joinedAt =
+          Number.isFinite(joinedSec) && joinedSec > 0
+            ? new Date(joinedSec * 1000).toISOString()
+            : null;
+
+        const tracks = p.tracks ?? [];
+        const isPublishingAudio = tracks.some(
+          (t) => (t.type === 0 || t.type === "AUDIO") && !t.muted,
+        );
+        const isPublishingVideo = tracks.some(
+          (t) => (t.type === 1 || t.type === "VIDEO") && !t.muted,
+        );
+
+        return {
+          identity: p.identity,
+          userId,
+          name: fullName,
+          avatarUrl: user?.avatarUrl ?? null,
+          email: user?.email ?? null,
+          phone: user?.phone ?? null,
+          role,
+          canPublish,
+          canPublishData,
+          joinedAt,
+          isPublishingAudio,
+          isPublishingVideo,
+        };
+      })
+      .sort((a, b) => {
+        const rank = { host: 0, cohost: 1, caller: 2, viewer: 3 };
+        const diff = rank[a.role] - rank[b.role];
+        if (diff !== 0) return diff;
+        return (a.joinedAt ?? "").localeCompare(b.joinedAt ?? "");
+      });
+
+    return {
+      room: listing
+        ? {
+            id: listing.id,
+            kind: "broadcast" as const,
+            title: listing.title,
+            mode: listing.mode,
+            host: listing.host,
+            startedAt: new Date(listing.startedAt).toISOString(),
+            chatEnabled: listing.chatEnabled,
+            blockedUserIds: listing.blocked ?? [],
+          }
+        : {
+            id,
+            kind: "call" as const,
+            title: id,
+            mode: id.startsWith("ev1-v-") ? ("video" as const) : ("voice" as const),
+            host: null,
+            startedAt: null,
+            chatEnabled: true,
+            blockedUserIds: [],
+          },
+      participants,
+    };
+  }
+
+  async updateAdminRoom(
+    id: string,
+    actorId: string,
+    input: { chatEnabled?: boolean | undefined; title?: string | undefined },
+  ) {
+    if (!LIVE_ROOM_ID_RE.test(id)) {
+      throw AppError.validation({ id: ["Only live broadcasts can be updated"] });
+    }
+    const room = await this.room(id);
+    const updated: LiveListing = {
+      ...room,
+      ...(input.chatEnabled !== undefined ? { chatEnabled: input.chatEnabled } : {}),
+      ...(input.title !== undefined && input.title.trim() ? { title: input.title.trim() } : {}),
+    };
+    await this.call(
+      "UpdateRoomMetadata",
+      { room: id, metadata: JSON.stringify(updated) },
+      id,
+    );
+    await this.db.auditLog.create({
+      data: {
+        actorId,
+        actorRole: "admin",
+        action: "live.room.updated",
+        subjectType: "LiveRoom",
+        changes: {
+          roomId: id,
+          ...(input.chatEnabled !== undefined ? { chatEnabled: input.chatEnabled } : {}),
+          ...(input.title !== undefined ? { title: updated.title } : {}),
+        },
+      },
+    });
+    return {
+      ok: true,
+      id,
+      title: updated.title,
+      chatEnabled: updated.chatEnabled,
+    };
+  }
+
+  async moderateAdminParticipant(
+    id: string,
+    identity: string,
+    actorId: string,
+    action: AdminLiveParticipantAction,
+    reason?: string,
+  ) {
+    const isBroadcast = LIVE_ROOM_ID_RE.test(id);
+    const isGroupCall = GROUP_CALL_ROOM_RE.test(id);
+    if (!isBroadcast && !isGroupCall) {
+      throw AppError.validation({ id: ["Invalid live room identifier"] });
+    }
+    if (!identity.trim() || identity.length > 120) {
+      throw AppError.validation({ identity: ["Invalid participant identity"] });
+    }
+    if (!this.configured()) {
+      throw AppError.forbidden("Live broadcasting is not configured yet.");
+    }
+
+    if (action === "kick") {
+      await this.call("RemoveParticipant", { room: id, identity }, id);
+    } else if (action === "block") {
+      if (isBroadcast) {
+        const room = await this.room(id);
+        const userId = extractUserIdFromIdentity(identity);
+        if (userId && userId !== room.host.id) {
+          room.blocked = [...new Set([...(room.blocked ?? []), userId])];
+          await this.call(
+            "UpdateRoomMetadata",
+            { room: id, metadata: JSON.stringify(room) },
+            id,
+          );
+        }
+      }
+      await this.call("RemoveParticipant", { room: id, identity }, id);
+    } else if (action === "remove_from_stage") {
+      await this.call(
+        "UpdateParticipant",
+        {
+          room: id,
+          identity,
+          permission: {
+            canPublish: false,
+            canSubscribe: true,
+            canPublishData: true,
+          },
+        },
+        id,
+      );
+    } else if (action === "mute_chat" || action === "unmute_chat") {
+      await this.call(
+        "UpdateParticipant",
+        {
+          room: id,
+          identity,
+          permission: {
+            canPublish: false,
+            canSubscribe: true,
+            canPublishData: action === "unmute_chat",
+          },
+        },
+        id,
+      );
+    }
+
+    await this.db.auditLog.create({
+      data: {
+        actorId,
+        actorRole: "admin",
+        action: `live.participant.${action}`,
+        subjectType: "LiveRoom",
+        changes: {
+          roomId: id,
+          identity,
+          reason: reason?.trim() || "Moderated by administrator",
+        },
+      },
+    });
+    return { ok: true, id, identity, action };
   }
   async list() {
     if (!this.configured())

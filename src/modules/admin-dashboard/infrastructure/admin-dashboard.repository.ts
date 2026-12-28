@@ -296,6 +296,12 @@ export class AdminDashboardRepository {
         "System",
       action: r.action,
       target: `${r.subjectType}${r.subjectId ? ` · ${r.subjectId}` : ""}`,
+      subjectType: r.subjectType,
+      subjectId: r.subjectId,
+      changes:
+        r.changes && typeof r.changes === "object" && !Array.isArray(r.changes)
+          ? (r.changes as Record<string, unknown>)
+          : undefined,
       createdAt: r.createdAt.toISOString(),
     }));
   }

@@ -188,6 +188,7 @@ export class ManualPaymentsService {
       paymentMethodSnapshot: {
         provider: method.provider,
         accountName: method.accountName,
+        momoCode: method.momoCode,
         phoneNumber: method.phoneNumber,
       },
       receiptUploadId: input.receiptUploadId,

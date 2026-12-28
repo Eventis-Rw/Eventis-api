@@ -22,9 +22,17 @@ export class PaymentModeRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   async get(platform: PaymentPlatformCode): Promise<PaymentModeConfig> {
-    const row = await this.prisma.paymentModeConfig.findUniqueOrThrow({
+    const row = await this.prisma.paymentModeConfig.findUnique({
       where: { platform },
     });
+    if (!row) {
+      return {
+        platform,
+        mode: "MANUAL",
+        updatedAt: new Date(0),
+        updatedById: null,
+      };
+    }
     return toDomain(row);
   }
 
@@ -45,20 +53,21 @@ export class PaymentModeRepository {
     adminId: string,
   ): Promise<PaymentModeConfig> {
     return this.prisma.$transaction(async (tx) => {
-      const before = await tx.paymentModeConfig.findUniqueOrThrow({
+      const before = await tx.paymentModeConfig.findUnique({
         where: { platform },
       });
-      const updated = await tx.paymentModeConfig.update({
+      const updated = await tx.paymentModeConfig.upsert({
         where: { platform },
-        data: { mode, updatedById: adminId },
+        create: { platform, mode, updatedById: adminId },
+        update: { mode, updatedById: adminId },
       });
       await tx.auditLog.create({
         data: {
           actorId: adminId,
           actorRole: "admin",
-          action: "payments.mode_changed",
+          action: `${platform === "FINDLOVE" ? "findlove.admin" : "eventis"}.payments.mode_changed`,
           subjectType: "PaymentModeConfig",
-          changes: { platform, from: before.mode, to: mode },
+          changes: { platform, from: before?.mode ?? "MANUAL", to: mode },
         },
       });
       return toDomain(updated);

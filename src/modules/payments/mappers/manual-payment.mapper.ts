@@ -39,7 +39,8 @@ export interface ManualPaymentMethodResponse {
   provider: "mtn_momo" | "airtel_money";
   platform: ApiManualPaymentMethodPlatform;
   account_name: string | null;
-  phone_number: string;
+  momo_code: string | null;
+  phone_number: string | null;
   instructions: string | null;
   currency: string;
   is_active: boolean;
@@ -56,6 +57,7 @@ export function toManualPaymentMethodResponse(
     provider: toApiPaymentMethod(row.provider),
     platform: toApiMethodPlatform(row.platform),
     account_name: row.accountName,
+    momo_code: row.momoCode,
     phone_number: row.phoneNumber,
     instructions: row.instructions,
     currency: row.currency,
@@ -77,7 +79,8 @@ export interface ManualPaymentSubmissionResponse {
   payment_method: {
     provider: "mtn_momo" | "airtel_money";
     account_name: string | null;
-    phone_number: string;
+    momo_code: string | null;
+    phone_number: string | null;
   };
   receipt_upload_id: string;
   reviewed_at: string | null;
@@ -100,7 +103,8 @@ export function toManualPaymentSubmissionResponse(
     payment_method: {
       provider: toApiPaymentMethod(row.paymentMethodSnapshot.provider),
       account_name: row.paymentMethodSnapshot.accountName,
-      phone_number: row.paymentMethodSnapshot.phoneNumber,
+      momo_code: row.paymentMethodSnapshot.momoCode ?? null,
+      phone_number: row.paymentMethodSnapshot.phoneNumber ?? null,
     },
     receipt_upload_id: row.receiptUploadId,
     reviewed_at: row.reviewedAt?.toISOString() ?? null,

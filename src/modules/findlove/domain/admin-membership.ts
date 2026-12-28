@@ -24,6 +24,9 @@ export interface Member {
   id: string;
   name: string;
   username: string;
+  avatarUrl?: string | null;
+  photos?: string[];
+  createdAt?: string;
   country: string;
   dob: string;
   chosenTier?: Tier;

@@ -1065,7 +1065,8 @@ model ManualPaymentMethod {
   provider     PaymentMethod
   platform     ManualPaymentMethodPlatform
   accountName  String?                     @map("account_name") @db.VarChar(120)
-  phoneNumber  String                      @map("phone_number") @db.VarChar(30)
+  momoCode     String?                     @map("momo_code") @db.VarChar(40)
+  phoneNumber  String?                     @map("phone_number") @db.VarChar(30)
   instructions String?                     @db.VarChar(1000)
   currency     String                      @default("RWF") @db.Char(3)
   isActive     Boolean                     @default(true) @map("is_active")

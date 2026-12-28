@@ -4,6 +4,11 @@ import { Prisma } from "@prisma/client";
 
 import { AppError } from "../../../common/errors/app-error.js";
 import { PrismaService } from "../../../infrastructure/database/prisma.service.js";
+import { StorageService } from "../../../infrastructure/storage/storage.service.js";
+import {
+  hashAdminPassword,
+  verifyAdminPassword,
+} from "../../identity/domain/admin-password.js";
 
 type GlobalSettings = {
   revision: number;
@@ -23,7 +28,15 @@ const conflict = (message: string) =>
 
 @Injectable()
 export class ConsoleSettingsRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
+
+  private resolveAvatar(url: string | null): string | null {
+    if (!url) return null;
+    return url.startsWith("http") ? url : this.storage.getPublicUrl(url);
+  }
 
   read() {
     return this.prisma.eventisGlobalSettings.findUniqueOrThrow({
@@ -72,6 +85,7 @@ export class ConsoleSettingsRepository {
   }
 
   async listRoles() {
+    const now = new Date();
     const [roles, administrators] = await Promise.all([
       this.prisma.consoleRole.findMany({ orderBy: { name: "asc" } }),
       this.prisma.user.findMany({
@@ -79,13 +93,321 @@ export class ConsoleSettingsRepository {
         select: {
           id: true,
           displayName: true,
+          email: true,
           phone: true,
+          avatarUrl: true,
+          status: true,
           consoleRoleId: true,
+          adminPasswordHash: true,
+          lastSeenAt: true,
+          createdAt: true,
+          _count: {
+            select: {
+              refreshSessions: {
+                where: { revokedAt: null, expiresAt: { gt: now } },
+              },
+            },
+          },
         },
-        orderBy: { id: "asc" },
+        orderBy: { createdAt: "asc" },
       }),
     ]);
-    return { roles, administrators };
+    return {
+      roles,
+      administrators: administrators.map((admin) => ({
+        id: admin.id,
+        displayName: admin.displayName,
+        email: admin.email,
+        phone: admin.phone ?? "",
+        avatarUrl: this.resolveAvatar(admin.avatarUrl),
+        status: admin.status,
+        consoleRoleId: admin.consoleRoleId,
+        hasPassword: Boolean(admin.adminPasswordHash),
+        activeSessions: admin._count.refreshSessions,
+        lastSeenAt: admin.lastSeenAt?.toISOString() ?? null,
+        createdAt: admin.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  async getMyAccount(actorId: string) {
+    const now = new Date();
+    const user = await this.prisma.user.findFirst({
+      where: { id: actorId, role: "ADMIN", deletedAt: null },
+      select: {
+        id: true,
+        displayName: true,
+        email: true,
+        phone: true,
+        avatarUrl: true,
+        status: true,
+        consoleRoleId: true,
+        consoleRole: { select: { name: true } },
+        adminPasswordHash: true,
+        lastSeenAt: true,
+        createdAt: true,
+        _count: {
+          select: {
+            refreshSessions: {
+              where: { revokedAt: null, expiresAt: { gt: now } },
+            },
+          },
+        },
+      },
+    });
+    if (!user) throw AppError.notFound("Administrator account");
+    return {
+      id: user.id,
+      displayName: user.displayName,
+      email: user.email,
+      phone: user.phone ?? "",
+      avatarUrl: this.resolveAvatar(user.avatarUrl),
+      status: user.status,
+      consoleRoleId: user.consoleRoleId,
+      consoleRoleName: user.consoleRole?.name ?? null,
+      unrestricted: user.consoleRoleId === null,
+      hasPassword: Boolean(user.adminPasswordHash),
+      activeSessions: user._count.refreshSessions,
+      lastSeenAt: user.lastSeenAt?.toISOString() ?? null,
+      createdAt: user.createdAt.toISOString(),
+    };
+  }
+
+  async changeMyPassword(
+    actorId: string,
+    currentPassword: string,
+    newPassword: string,
+  ) {
+    if (currentPassword === newPassword) {
+      throw AppError.validation({
+        newPassword: ["Choose a new password that differs from your current password."],
+      });
+    }
+    const user = await this.prisma.user.findFirst({
+      where: { id: actorId, role: "ADMIN", status: "ACTIVE", deletedAt: null },
+      select: { id: true, adminPasswordHash: true },
+    });
+    if (!user || !user.adminPasswordHash) {
+      throw AppError.unauthenticated("Unable to verify your current password.");
+    }
+    const valid = await verifyAdminPassword(currentPassword, user.adminPasswordHash);
+    if (!valid) {
+      throw AppError.validation({
+        currentPassword: ["Current password is incorrect."],
+      });
+    }
+    const nextHash = await hashAdminPassword(newPassword);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: actorId },
+        data: { adminPasswordHash: nextHash },
+      });
+      await this.audit(
+        tx,
+        actorId,
+        "admin.account.password_change",
+        "user",
+        actorId,
+        {},
+      );
+    });
+    return { updated: true };
+  }
+
+  async revokeMySessions(actorId: string) {
+    const now = new Date();
+    const { count } = await this.prisma.$transaction(async (tx) => {
+      const revoked = await tx.refreshSession.updateMany({
+        where: { userId: actorId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      await this.audit(
+        tx,
+        actorId,
+        "admin.account.sessions_revoked",
+        "user",
+        actorId,
+        { revokedCount: revoked.count },
+      );
+      return revoked;
+    });
+    return { revokedCount: count };
+  }
+
+  async createAdministrator(
+    input: {
+      displayName: string;
+      email: string;
+      phone: string | null;
+      password: string;
+      roleId: string | null;
+    },
+    actorId: string,
+  ) {
+    const email = input.email.trim().toLowerCase();
+    const phone = input.phone?.trim() || null;
+    const displayName = input.displayName.trim();
+    const passwordHash = await hashAdminPassword(input.password);
+    const now = new Date();
+
+    return this.manageRoles(actorId, async (tx) => {
+      if (
+        input.roleId &&
+        !(await tx.consoleRole.findUnique({
+          where: { id: input.roleId },
+          select: { id: true },
+        }))
+      ) {
+        throw AppError.notFound("That console role");
+      }
+
+      const existing = await tx.user.findFirst({
+        where: {
+          deletedAt: null,
+          OR: [
+            { email: { equals: email, mode: "insensitive" } },
+            ...(phone ? [{ phone }] : []),
+          ],
+        },
+        select: { id: true, role: true, email: true, phone: true, displayName: true },
+      });
+
+      if (existing) {
+        if (existing.role === "ADMIN") {
+          throw conflict("An administrator account with this email or phone already exists.");
+        }
+        const promoted = await tx.user.update({
+          where: { id: existing.id },
+          data: {
+            role: "ADMIN",
+            status: "ACTIVE",
+            displayName: existing.displayName || displayName,
+            email: existing.email || email,
+            ...(phone && !existing.phone ? { phone } : {}),
+            adminPasswordHash: passwordHash,
+            consoleRoleId: input.roleId,
+          },
+          select: { id: true, displayName: true, email: true, phone: true },
+        });
+        await this.audit(tx, actorId, "console.admin.promote", "user", promoted.id, {
+          email,
+          roleId: input.roleId,
+        });
+        return { id: promoted.id, promoted: true };
+      }
+
+      const created = await tx.user.create({
+        data: {
+          displayName,
+          email,
+          ...(phone ? { phone } : {}),
+          role: "ADMIN",
+          status: "ACTIVE",
+          emailVerifiedAt: now,
+          adminPasswordHash: passwordHash,
+          consoleRoleId: input.roleId,
+        },
+        select: { id: true },
+      });
+      await this.audit(tx, actorId, "console.admin.create", "user", created.id, {
+        email,
+        roleId: input.roleId,
+      });
+      return { id: created.id, promoted: false };
+    });
+  }
+
+  async resetAdministratorPassword(
+    targetId: string,
+    newPassword: string,
+    actorId: string,
+  ) {
+    if (targetId === actorId) {
+      throw AppError.forbidden("Use My Account to change your own password.");
+    }
+    const passwordHash = await hashAdminPassword(newPassword);
+    const now = new Date();
+    return this.manageRoles(actorId, async (tx) => {
+      const { count } = await tx.user.updateMany({
+        where: { id: targetId, role: "ADMIN", deletedAt: null },
+        data: { adminPasswordHash: passwordHash },
+      });
+      if (!count) throw AppError.notFound("That administrator");
+      await tx.refreshSession.updateMany({
+        where: { userId: targetId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      await this.audit(
+        tx,
+        actorId,
+        "console.admin.password_reset",
+        "user",
+        targetId,
+        {},
+      );
+      return { id: targetId, reset: true };
+    });
+  }
+
+  async setAdministratorStatus(
+    targetId: string,
+    status: "ACTIVE" | "INACTIVE",
+    actorId: string,
+  ) {
+    if (targetId === actorId) {
+      throw AppError.forbidden("You cannot suspend your own administrator account.");
+    }
+    const now = new Date();
+    return this.manageRoles(actorId, async (tx) => {
+      const existing = await tx.user.findFirst({
+        where: { id: targetId, role: "ADMIN", deletedAt: null },
+        select: { id: true, status: true },
+      });
+      if (!existing) throw AppError.notFound("That administrator");
+      await tx.user.update({
+        where: { id: targetId },
+        data: { status },
+      });
+      if (status === "INACTIVE") {
+        await tx.refreshSession.updateMany({
+          where: { userId: targetId, revokedAt: null },
+          data: { revokedAt: now },
+        });
+      }
+      await this.audit(
+        tx,
+        actorId,
+        "console.admin.status_change",
+        "user",
+        targetId,
+        { from: existing.status, to: status },
+      );
+      return { id: targetId, status };
+    });
+  }
+
+  async revokeAdministratorSessions(targetId: string, actorId: string) {
+    const now = new Date();
+    return this.manageRoles(actorId, async (tx) => {
+      const existing = await tx.user.findFirst({
+        where: { id: targetId, role: "ADMIN", deletedAt: null },
+        select: { id: true },
+      });
+      if (!existing) throw AppError.notFound("That administrator");
+      const revoked = await tx.refreshSession.updateMany({
+        where: { userId: targetId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      await this.audit(
+        tx,
+        actorId,
+        "console.admin.sessions_revoked",
+        "user",
+        targetId,
+        { revokedCount: revoked.count },
+      );
+      return { id: targetId, revokedCount: revoked.count };
+    });
   }
 
   saveRole(

@@ -7,8 +7,11 @@ import {
   Patch,
   Post,
   Query,
+  Req,
+  Res,
   UseGuards,
 } from "@nestjs/common";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 
 import { CurrentUser } from "../../../common/decorators/current-user.decorator.js";
@@ -55,6 +58,20 @@ const noteSchema = z.object({ note: z.string().trim().min(1).max(4000) });
 const reportActionSchema = z.object({
   outcome: z.enum(["ACTIONED", "DISMISSED"]),
   reason: z.string().trim().min(1).max(500),
+});
+const evidenceRequestSchema = z.object({
+  caseReference: z.string().trim().min(2).max(120),
+  reason: z.string().trim().min(3).max(500),
+  mode: z.enum(["inspect", "export_json", "export_pdf"]).default("inspect"),
+  includeDeleted: z.boolean().default(true),
+  limit: z.coerce.number().int().min(1).max(2000).default(500),
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+});
+const attachmentContentQuerySchema = z.object({
+  caseReference: z.string().trim().min(2).max(120),
+  reason: z.string().trim().min(3).max(500),
+  disposition: z.enum(["inline", "attachment"]).default("inline"),
 });
 
 @Controller({ path: "admin/chat", version: "1" })
@@ -155,5 +172,64 @@ export class ChatManagementController {
     @CurrentUser() actor: AuthenticatedUser | undefined,
   ) {
     return this.chat.actionReport(p.id, body.outcome, actorId(actor), body.reason);
+  }
+
+  @ConsoleAccess("chat:moderation:manage")
+  @Post("conversations/:id/evidence")
+  @HttpCode(200)
+  getConversationEvidence(
+    @Param(zodPipe(idParam)) p: z.infer<typeof idParam>,
+    @Body(zodPipe(evidenceRequestSchema)) body: z.infer<typeof evidenceRequestSchema>,
+    @CurrentUser() actor: AuthenticatedUser | undefined,
+  ) {
+    return this.chat.getConversationEvidence(p.id, actorId(actor), body);
+  }
+
+  @ConsoleAccess("chat:moderation:manage")
+  @Get("attachments/:id/content")
+  async getAdminAttachmentContent(
+    @Param(zodPipe(idParam)) p: z.infer<typeof idParam>,
+    @Query(zodPipe(attachmentContentQuerySchema))
+    query: z.infer<typeof attachmentContentQuerySchema>,
+    @CurrentUser() actor: AuthenticatedUser | undefined,
+    @Req() req: FastifyRequest,
+    @Res() reply: FastifyReply,
+  ) {
+    const file = await this.chat.getAdminAttachment(p.id, actorId(actor), query);
+    const safeFileName = file.fileName.replace(/["\r\n]/g, "_");
+    const total = file.data.length;
+    const rangeHeader = req.headers.range;
+
+    reply
+      .type(file.mimeType)
+      .header(
+        "content-disposition",
+        `${query.disposition}; filename="${safeFileName}"`,
+      )
+      .header("accept-ranges", "bytes")
+      .header("x-evidence-sha256", file.sha256)
+      .header("cache-control", "private, no-store");
+
+    if (rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader.trim())) {
+      const [rawStart, rawEnd] = rangeHeader.trim().slice(6).split("-");
+      const start = rawStart ? Number.parseInt(rawStart, 10) : 0;
+      const end = rawEnd ? Math.min(Number.parseInt(rawEnd, 10), total - 1) : total - 1;
+      if (
+        Number.isFinite(start) &&
+        Number.isFinite(end) &&
+        start >= 0 &&
+        end >= start &&
+        start < total
+      ) {
+        const chunk = file.data.subarray(start, end + 1);
+        return reply
+          .code(206)
+          .header("content-range", `bytes ${start}-${end}/${total}`)
+          .header("content-length", String(chunk.length))
+          .send(chunk);
+      }
+    }
+
+    return reply.header("content-length", String(total)).send(file.data);
   }
 }

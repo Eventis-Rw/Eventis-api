@@ -141,4 +141,17 @@ export class PlatformMonitorService {
   }) {
     return this.repo.listPlatformActivity(filters);
   }
+
+  getModerationSummary(limit?: number) {
+    return this.repo.getModerationSummary(limit);
+  }
+
+  updateSupportReportStatus(
+    id: string,
+    status: "OPEN" | "IN_PROGRESS" | "RESOLVED",
+    actorId: string,
+    reason?: string,
+  ) {
+    return this.repo.updateSupportReportStatus(id, status, actorId, reason);
+  }
 }

@@ -25,10 +25,14 @@ function setup(
   } = {},
 ) {
   const calls = {
+    get: 0,
     setMode: [] as Array<{ platform: string; mode: string; adminId: string }>,
   };
   const repo = {
-    get: () => Promise.resolve(row()),
+    get: () => {
+      calls.get += 1;
+      return Promise.resolve(row());
+    },
     getAll: () => Promise.resolve([row(), row({ platform: "ORGANISER" })]),
     setMode: (platform: string, mode: string, adminId: string) => {
       calls.setMode.push({ platform, mode, adminId });
@@ -106,5 +110,16 @@ describe("PaymentModeService", () => {
     expect(calls.setMode).toEqual([
       { platform: "ORGANISER", mode: "AUTOMATIC", adminId: "admin-1" },
     ]);
+  });
+
+  it("caches getMode reads and updates the cache immediately on setMode", async () => {
+    const { service, calls } = setup();
+    expect(await service.getMode("ORGANISER")).toBe("MANUAL");
+    expect(await service.getMode("ORGANISER")).toBe("MANUAL");
+    expect(calls.get).toBe(1);
+
+    await service.setMode("ORGANISER", "AUTOMATIC", "admin-1");
+    expect(await service.getMode("ORGANISER")).toBe("AUTOMATIC");
+    expect(calls.get).toBe(1);
   });
 });

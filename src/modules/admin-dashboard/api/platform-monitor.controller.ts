@@ -323,4 +323,42 @@ export class PlatformMonitorController {
   ) {
     return { items: await this.monitor.listPlatformActivity(query) };
   }
+
+  // ---------- Unified Eventis Moderation (User Blocks & Support Tickets) ----------
+
+  @ConsoleAccess("reports:manage")
+  @Get("moderation/summary")
+  moderationSummary(
+    @Query(
+      zodPipe(
+        z.object({ limit: z.coerce.number().int().min(10).max(500).optional() }),
+      ),
+    )
+    query: { limit?: number | undefined },
+  ) {
+    return this.monitor.getModerationSummary(query.limit);
+  }
+
+  @ConsoleAccess("reports:manage")
+  @Patch("moderation/support/:id")
+  updateSupportTicket(
+    @Param(zodPipe(idParam)) p: z.infer<typeof idParam>,
+    @Body(
+      zodPipe(
+        z.object({
+          status: z.enum(["OPEN", "IN_PROGRESS", "RESOLVED"]),
+          reason: z.string().trim().max(500).optional(),
+        }),
+      ),
+    )
+    body: { status: "OPEN" | "IN_PROGRESS" | "RESOLVED"; reason?: string | undefined },
+    @CurrentUser() actor: AuthenticatedUser | undefined,
+  ) {
+    return this.monitor.updateSupportReportStatus(
+      p.id,
+      body.status,
+      requireActor(actor).userId,
+      body.reason,
+    );
+  }
 }
