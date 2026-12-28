@@ -10,6 +10,7 @@ import {
 
 import { AppError } from "../../../common/errors/app-error.js";
 import { PrismaService } from "../../../infrastructure/database/prisma.service.js";
+import { StorageService } from "../../../infrastructure/storage/storage.service.js";
 import {
   applyMembershipCommand,
   defaultPermissions,
@@ -57,7 +58,10 @@ function verified(
 }
 @Injectable()
 export class AdminMembershipRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
   private async snapshot(
     tx: Prisma.TransactionClient,
   ): Promise<MembershipSnapshot> {
@@ -79,8 +83,16 @@ export class AdminMembershipRepository {
           { id: { in: manualPayments.map((payment) => payment.userId) } },
         ],
       },
-      include: { loveProfile: true },
-      orderBy: { createdAt: "asc" },
+      include: {
+        loveProfile: {
+          include: {
+            photos: {
+              orderBy: [{ isPrimary: "desc" }, { position: "asc" }],
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
     });
     const ids = applicants.map((user) => user.id);
     const verifications = await tx.ageVerification.findMany({
@@ -130,6 +142,17 @@ export class AdminMembershipRepository {
           subscriptions.find((s) => s.userId === user.id && !s.revokedAt) ??
           subscriptions.find((s) => s.userId === user.id);
         const plan = plans.find((p) => p.id === sub?.installmentPlanId);
+        const photoUrls = (profile?.photos ?? [])
+          .filter((p) => p.moderationStatus !== "rejected")
+          .map((p) => this.storage.getPublicUrl(p.key))
+          .filter((url): url is string => Boolean(url));
+        const resolvedAvatar =
+          photoUrls[0] ??
+          (user.avatarUrl
+            ? user.avatarUrl.startsWith("http")
+              ? user.avatarUrl
+              : this.storage.getPublicUrl(user.avatarUrl)
+            : null);
         const member: Member = {
           ...(verification ? { verificationId: verification.id } : {}),
           hasDocumentBack: !!verification?.backKey,
@@ -141,6 +164,9 @@ export class AdminMembershipRepository {
               user.phone ||
               "New applicant"),
           username: profile?.username ?? user.username ?? "Profile not created",
+          avatarUrl: resolvedAvatar,
+          ...(photoUrls.length > 0 ? { photos: photoUrls } : {}),
+          createdAt: user.createdAt.toISOString(),
           country: profile?.country ?? "",
           dob:
             (

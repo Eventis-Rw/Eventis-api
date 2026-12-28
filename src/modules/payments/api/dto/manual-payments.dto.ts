@@ -15,13 +15,20 @@ export const listManualPaymentMethodsDto = z.object({
 });
 export type ListManualPaymentMethodsDto = z.infer<typeof listManualPaymentMethodsDto>;
 
+const optionalTrimmedString = (min: number, max: number) =>
+  z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? null : value),
+    z.string().trim().min(min).max(max).nullable().optional(),
+  );
+
 export const createManualPaymentMethodDto = z
   .object({
     provider: paymentMethod,
     platform: methodPlatform,
-    account_name: z.string().trim().min(1).max(120).nullable().optional(),
-    phone_number: z.string().trim().min(5).max(30),
-    instructions: z.string().trim().max(1000).nullable().optional(),
+    account_name: optionalTrimmedString(1, 120),
+    momo_code: optionalTrimmedString(2, 40),
+    phone_number: optionalTrimmedString(5, 30),
+    instructions: optionalTrimmedString(1, 1000),
     currency: z
       .string()
       .trim()
@@ -31,16 +38,21 @@ export const createManualPaymentMethodDto = z
     is_active: z.boolean().optional().default(true),
     display_order: z.coerce.number().int().min(0).max(1000).optional().default(0),
   })
-  .strict();
+  .strict()
+  .refine((value) => Boolean(value.momo_code || value.phone_number), {
+    message: "Provide a MoMo code, a phone number, or both.",
+    path: ["momo_code"],
+  });
 export type CreateManualPaymentMethodDto = z.infer<typeof createManualPaymentMethodDto>;
 
 export const updateManualPaymentMethodDto = z
   .object({
     provider: paymentMethod.optional(),
     platform: methodPlatform.optional(),
-    account_name: z.string().trim().min(1).max(120).nullable().optional(),
-    phone_number: z.string().trim().min(5).max(30).optional(),
-    instructions: z.string().trim().max(1000).nullable().optional(),
+    account_name: optionalTrimmedString(1, 120),
+    momo_code: optionalTrimmedString(2, 40),
+    phone_number: optionalTrimmedString(5, 30),
+    instructions: optionalTrimmedString(1, 1000),
     currency: z
       .string()
       .trim()

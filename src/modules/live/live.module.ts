@@ -27,7 +27,11 @@ import { PlatformModule } from "../platform/index.js";
 import { HostAccessModule } from "./host-access/index.js";
 import { LiveCoinsModule } from "./live-coins/index.js";
 import { LiveDirectoryModule } from "./live-directory/index.js";
-import { GROUP_CALL_ROOM_RE, LiveService } from "./live.service.js";
+import {
+  GROUP_CALL_ROOM_RE,
+  LiveService,
+  type AdminLiveParticipantAction,
+} from "./live.service.js";
 const startSchema = z.object({
   title: z.string().trim().min(1).max(80),
   mode: z.enum(["video", "voice"]),
@@ -122,6 +126,63 @@ export class AdminLiveRoomsController {
   @Get()
   list() {
     return this.live.listAdminRooms();
+  }
+
+  @ConsoleAccess("live:rooms:manage")
+  @Get(":id/participants")
+  participants(@Param("id") id: string) {
+    return this.live.getAdminRoomDetails(id);
+  }
+
+  @ConsoleAccess("live:rooms:manage")
+  @Patch(":id")
+  updateRoom(
+    @Param("id") id: string,
+    @Body(
+      zodPipe(
+        z.object({
+          chatEnabled: z.boolean().optional(),
+          title: z.string().trim().min(1).max(80).optional(),
+        }),
+      ),
+    )
+    body: { chatEnabled?: boolean | undefined; title?: string | undefined },
+    @CurrentUser() actor: AuthenticatedUser | undefined,
+  ) {
+    if (!actor) throw AppError.unauthenticated();
+    return this.live.updateAdminRoom(id, actor.userId, body);
+  }
+
+  @ConsoleAccess("live:rooms:manage")
+  @Post(":id/participants/:identity/moderate")
+  moderateParticipant(
+    @Param("id") id: string,
+    @Param("identity") identity: string,
+    @Body(
+      zodPipe(
+        z.object({
+          action: z.enum([
+            "remove_from_stage",
+            "mute_chat",
+            "unmute_chat",
+            "kick",
+            "block",
+          ]),
+          reason: z.string().trim().max(500).optional(),
+        }),
+      ),
+    )
+    body: { action: AdminLiveParticipantAction; reason?: string | undefined },
+    @CurrentUser() actor: AuthenticatedUser | undefined,
+  ) {
+    if (!actor) throw AppError.unauthenticated();
+    return this.live.moderateAdminParticipant(
+      id,
+      identity,
+      actor.userId,
+      body.action,
+      body.reason,
+    );
   }
 
   @ConsoleAccess("live:rooms:manage")

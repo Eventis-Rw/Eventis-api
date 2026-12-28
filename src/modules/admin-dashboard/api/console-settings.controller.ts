@@ -3,7 +3,9 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
+  Patch,
   Post,
   Put,
   UseGuards,
@@ -50,6 +52,24 @@ const settingsSchema = z
   })
   .strict();
 const assignmentSchema = z.object({ roleId: idSchema.nullable() }).strict();
+const passwordSchema = z.string().min(12, "Password must be at least 12 characters.").max(256);
+const changeMyPasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(256),
+    newPassword: passwordSchema,
+  })
+  .strict();
+const createAdminSchema = z
+  .object({
+    displayName: z.string().trim().min(2).max(60),
+    email: z.email().max(254),
+    phone: z.string().trim().max(30).nullable().optional(),
+    password: passwordSchema,
+    roleId: idSchema.nullable(),
+  })
+  .strict();
+const resetAdminPasswordSchema = z.object({ newPassword: passwordSchema }).strict();
+const adminStatusSchema = z.object({ status: z.enum(["ACTIVE", "INACTIVE"]) }).strict();
 
 function requireActor(actor: AuthenticatedUser | undefined) {
   if (!actor) throw AppError.unauthenticated();
@@ -138,5 +158,94 @@ export class ConsoleSettingsController {
     @CurrentUser() actor: AuthenticatedUser | undefined,
   ) {
     return this.settings.assign(id, body.roleId, requireActor(actor).userId);
+  }
+
+  @Roles("admin")
+  @Get("admin/me/account")
+  myAccount(@CurrentUser() actor: AuthenticatedUser | undefined) {
+    return this.settings.getMyAccount(requireActor(actor).userId);
+  }
+
+  @Roles("admin")
+  @Post("admin/me/change-password")
+  @HttpCode(200)
+  changeMyPassword(
+    @Body(zodPipe(changeMyPasswordSchema))
+    body: z.infer<typeof changeMyPasswordSchema>,
+    @CurrentUser() actor: AuthenticatedUser | undefined,
+  ) {
+    return this.settings.changeMyPassword(
+      requireActor(actor).userId,
+      body.currentPassword,
+      body.newPassword,
+    );
+  }
+
+  @Roles("admin")
+  @Post("admin/me/revoke-sessions")
+  @HttpCode(200)
+  revokeMySessions(@CurrentUser() actor: AuthenticatedUser | undefined) {
+    return this.settings.revokeMySessions(requireActor(actor).userId);
+  }
+
+  @Roles("admin")
+  @Post("admin/console-roles/administrators")
+  createAdministrator(
+    @Body(zodPipe(createAdminSchema)) body: z.infer<typeof createAdminSchema>,
+    @CurrentUser() actor: AuthenticatedUser | undefined,
+  ) {
+    return this.settings.createAdministrator(
+      {
+        displayName: body.displayName,
+        email: body.email,
+        phone: body.phone ?? null,
+        password: body.password,
+        roleId: body.roleId,
+      },
+      requireActor(actor).userId,
+    );
+  }
+
+  @Roles("admin")
+  @Post("admin/console-roles/administrators/:id/reset-password")
+  @HttpCode(200)
+  resetAdministratorPassword(
+    @Param("id", zodPipe(idSchema)) id: string,
+    @Body(zodPipe(resetAdminPasswordSchema))
+    body: z.infer<typeof resetAdminPasswordSchema>,
+    @CurrentUser() actor: AuthenticatedUser | undefined,
+  ) {
+    return this.settings.resetAdministratorPassword(
+      id,
+      body.newPassword,
+      requireActor(actor).userId,
+    );
+  }
+
+  @Roles("admin")
+  @Patch("admin/console-roles/administrators/:id/status")
+  setAdministratorStatus(
+    @Param("id", zodPipe(idSchema)) id: string,
+    @Body(zodPipe(adminStatusSchema)) body: z.infer<typeof adminStatusSchema>,
+    @CurrentUser() actor: AuthenticatedUser | undefined,
+  ) {
+    return this.settings.setAdministratorStatus(
+      id,
+      body.status,
+      requireActor(actor).userId,
+    );
+  }
+
+  @Roles("admin")
+  @Post("admin/console-roles/administrators/:id/revoke-sessions")
+  @HttpCode(200)
+  revokeAdministratorSessions(
+    @Param("id", zodPipe(idSchema)) id: string,
+    @CurrentUser() actor: AuthenticatedUser | undefined,
+  ) {
+    return this.settings.revokeAdministratorSessions(
+      id,
+      requireActor(actor).userId,
+    );
   }
 }

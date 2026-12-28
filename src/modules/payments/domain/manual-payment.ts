@@ -20,7 +20,8 @@ export interface ManualPaymentMethod {
   readonly provider: PaymentMethod;
   readonly platform: ManualPaymentMethodPlatform;
   readonly accountName: string | null;
-  readonly phoneNumber: string;
+  readonly momoCode: string | null;
+  readonly phoneNumber: string | null;
   readonly instructions: string | null;
   readonly currency: string;
   readonly isActive: boolean;
@@ -32,7 +33,8 @@ export interface ManualPaymentMethod {
 export interface ManualPaymentMethodSnapshot {
   readonly provider: PaymentMethod;
   readonly accountName: string | null;
-  readonly phoneNumber: string;
+  readonly momoCode?: string | null;
+  readonly phoneNumber: string | null;
 }
 
 export interface ManualPaymentPlanSnapshot {

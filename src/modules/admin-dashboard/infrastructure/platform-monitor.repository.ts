@@ -1405,6 +1405,7 @@ export class PlatformMonitorRepository {
   async listChatExtras(limit = 60) {
     const [calls, polls, lists] = await Promise.all([
       this.db.call.findMany({
+        where: { conversation: { service: "EVENTIS" } },
         orderBy: { startedAt: "desc" },
         take: limit,
         include: {
@@ -1422,6 +1423,7 @@ export class PlatformMonitorRepository {
         },
       }),
       this.db.poll.findMany({
+        where: { message: { conversation: { service: "EVENTIS" } } },
         orderBy: { createdAt: "desc" },
         take: limit,
         include: {
@@ -1447,6 +1449,7 @@ export class PlatformMonitorRepository {
         },
       }),
       this.db.chatList.findMany({
+        where: { conversation: { service: "EVENTIS" } },
         orderBy: { createdAt: "desc" },
         take: limit,
         include: {
@@ -2026,5 +2029,122 @@ export class PlatformMonitorRepository {
 
     filtered.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
     return filtered.slice(0, limit);
+  }
+
+  async getModerationSummary(limit = 200) {
+    const [blocks, blockCounts, supportTickets] = await Promise.all([
+      this.db.userBlock.findMany({
+        orderBy: { createdAt: "desc" },
+        take: limit,
+        include: {
+          blocker: {
+            select: {
+              id: true,
+              displayName: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              phone: true,
+            },
+          },
+          blocked: {
+            select: {
+              id: true,
+              displayName: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              phone: true,
+              status: true,
+            },
+          },
+        },
+      }),
+      this.db.userBlock.groupBy({
+        by: ["blockedId"],
+        _count: { _all: true },
+      }),
+      this.db.supportReport.findMany({
+        orderBy: { createdAt: "desc" },
+        take: limit,
+        include: {
+          user: {
+            select: {
+              id: true,
+              displayName: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              phone: true,
+            },
+          },
+        },
+      }),
+    ]);
+
+    const blockedCountMap = new Map(
+      blockCounts.map((row) => [row.blockedId, row._count._all]),
+    );
+
+    return {
+      blocks: blocks.map((b) => ({
+        id: b.id,
+        blockerId: b.blockerId,
+        blockerName: userLabel(b.blocker),
+        blockedId: b.blockedId,
+        blockedName: userLabel(b.blocked),
+        blockedEmail: b.blocked.email,
+        blockedPhone: b.blocked.phone,
+        blockedUserStatus: b.blocked.status,
+        blockedByCount: blockedCountMap.get(b.blockedId) ?? 1,
+        createdAt: b.createdAt.toISOString(),
+      })),
+      supportTickets: supportTickets.map((t) => ({
+        id: t.id,
+        userId: t.userId,
+        userName: userLabel(t.user),
+        contactEmail: t.contactEmail,
+        category: t.category,
+        description: t.description,
+        reference: t.reference,
+        status: t.status,
+        createdAt: t.createdAt.toISOString(),
+        updatedAt: t.updatedAt.toISOString(),
+      })),
+    };
+  }
+
+  async updateSupportReportStatus(
+    id: string,
+    status: "OPEN" | "IN_PROGRESS" | "RESOLVED",
+    actorId: string,
+    reason?: string,
+  ) {
+    return this.db.$transaction(async (tx) => {
+      const existing = await tx.supportReport.findUnique({ where: { id } });
+      if (!existing) throw AppError.notFound("Support report");
+
+      const updated = await tx.supportReport.update({
+        where: { id },
+        data: { status },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId,
+          actorRole: "admin",
+          action: "eventis.admin.support_status",
+          subjectType: "SupportReport",
+          subjectId: id,
+          changes: {
+            from: existing.status,
+            to: status,
+            ...(reason?.trim() ? { reason: reason.trim() } : {}),
+          },
+        },
+      });
+
+      return { id: updated.id, status: updated.status };
+    });
   }
 }

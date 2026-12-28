@@ -27,6 +27,7 @@ function toMethodDomain(row: PrismaManualPaymentMethod): ManualPaymentMethod {
     provider: row.provider,
     platform: row.platform,
     accountName: row.accountName,
+    momoCode: row.momoCode,
     phoneNumber: row.phoneNumber,
     instructions: row.instructions,
     currency: row.currency,
@@ -69,18 +70,43 @@ export class ManualPaymentRepository {
 
   // ---- Payment methods (admin-configured numbers) -----------------------
 
-  async createMethod(input: {
-    provider: PaymentMethod;
-    platform: ManualPaymentMethodPlatform;
-    accountName: string | null;
-    phoneNumber: string;
-    instructions: string | null;
-    currency: string;
-    isActive: boolean;
-    displayOrder: number;
-  }): Promise<ManualPaymentMethod> {
-    const row = await this.prisma.manualPaymentMethod.create({ data: input });
-    return toMethodDomain(row);
+  async createMethod(
+    input: {
+      provider: PaymentMethod;
+      platform: ManualPaymentMethodPlatform;
+      accountName: string | null;
+      momoCode: string | null;
+      phoneNumber: string | null;
+      instructions: string | null;
+      currency: string;
+      isActive: boolean;
+      displayOrder: number;
+    },
+    actorId?: string,
+  ): Promise<ManualPaymentMethod> {
+    return this.prisma.$transaction(async (tx) => {
+      const row = await tx.manualPaymentMethod.create({ data: input });
+      if (actorId) {
+        await tx.auditLog.create({
+          data: {
+            actorId,
+            actorRole: "admin",
+            action: `${row.platform === "FINDLOVE" ? "findlove.admin" : "eventis"}.manual_payment_method.created`,
+            subjectType: "ManualPaymentMethod",
+            subjectId: row.id,
+            changes: {
+              provider: row.provider,
+              platform: row.platform,
+              accountName: row.accountName,
+              momoCode: row.momoCode,
+              phoneNumber: row.phoneNumber,
+              isActive: row.isActive,
+            },
+          },
+        });
+      }
+      return toMethodDomain(row);
+    });
   }
 
   /**
@@ -116,33 +142,93 @@ export class ManualPaymentRepository {
       provider: PaymentMethod;
       platform: ManualPaymentMethodPlatform;
       accountName: string | null;
-      phoneNumber: string;
+      momoCode: string | null;
+      phoneNumber: string | null;
       instructions: string | null;
       currency: string;
       isActive: boolean;
       displayOrder: number;
     }>,
+    actorId?: string,
+    auditAction: "updated" | "toggled" = "updated",
   ): Promise<ManualPaymentMethod | null> {
     try {
-      const row = await this.prisma.manualPaymentMethod.update({
-        where: { id },
-        data: patch,
+      return await this.prisma.$transaction(async (tx) => {
+        const before = await tx.manualPaymentMethod.findUnique({
+          where: { id },
+        });
+        if (!before) return null;
+        const row = await tx.manualPaymentMethod.update({
+          where: { id },
+          data: patch,
+        });
+        if (actorId) {
+          await tx.auditLog.create({
+            data: {
+              actorId,
+              actorRole: "admin",
+              action: `${row.platform === "FINDLOVE" ? "findlove.admin" : "eventis"}.manual_payment_method.${auditAction}`,
+              subjectType: "ManualPaymentMethod",
+              subjectId: row.id,
+              changes: {
+                provider: row.provider,
+                platform: row.platform,
+                before: {
+                  accountName: before.accountName,
+                  momoCode: before.momoCode,
+                  phoneNumber: before.phoneNumber,
+                  isActive: before.isActive,
+                },
+                after: {
+                  accountName: row.accountName,
+                  momoCode: row.momoCode,
+                  phoneNumber: row.phoneNumber,
+                  isActive: row.isActive,
+                },
+              },
+            },
+          });
+        }
+        return toMethodDomain(row);
       });
-      return toMethodDomain(row);
     } catch {
       return null;
     }
   }
 
   /** Refuses (returns false) when any submission still references this method, to preserve history. */
-  async deleteMethod(id: string): Promise<boolean> {
+  async deleteMethod(id: string, actorId?: string): Promise<boolean> {
     const inUse = await this.prisma.manualPaymentSubmission.count({
       where: { paymentMethodId: id },
     });
     if (inUse > 0) return false;
     try {
-      await this.prisma.manualPaymentMethod.delete({ where: { id } });
-      return true;
+      return await this.prisma.$transaction(async (tx) => {
+        const before = await tx.manualPaymentMethod.findUnique({
+          where: { id },
+        });
+        if (!before) return false;
+        await tx.manualPaymentMethod.delete({ where: { id } });
+        if (actorId) {
+          await tx.auditLog.create({
+            data: {
+              actorId,
+              actorRole: "admin",
+              action: `${before.platform === "FINDLOVE" ? "findlove.admin" : "eventis"}.manual_payment_method.deleted`,
+              subjectType: "ManualPaymentMethod",
+              subjectId: before.id,
+              changes: {
+                provider: before.provider,
+                platform: before.platform,
+                accountName: before.accountName,
+                momoCode: before.momoCode,
+                phoneNumber: before.phoneNumber,
+              },
+            },
+          });
+        }
+        return true;
+      });
     } catch {
       return false;
     }
