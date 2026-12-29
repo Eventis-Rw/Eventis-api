@@ -6,11 +6,24 @@ import { AppError } from "../../../common/errors/app-error.js";
 import { ENV, type Env } from "../../../config/env.js";
 
 export type LiveKitRoom = { name: string; metadata?: string; num_participants?: number };
+export type LiveEventReference = {
+  id: string;
+  title: string;
+  image?: string;
+  date: string;
+  time: string;
+  location: string;
+  description: string;
+  isPaid: boolean;
+  price: number;
+  currency: string;
+};
 export type LiveListing = {
   id: string;
   host: { id: string; name: string; avatar?: string };
   title: string;
   mode: "video" | "voice";
+  event?: LiveEventReference;
   startedAt: number;
   endsAt: number;
   availableUntil: number;

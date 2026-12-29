@@ -6,7 +6,11 @@ import { ENV, type Env } from "../../config/env.js";
 import { PrismaService } from "../../infrastructure/database/prisma.service.js";
 
 import { LiveHostAccessService } from "./host-access/index.js";
-import { LiveDirectoryService, type LiveListing } from "./live-directory/live-directory.service.js";
+import {
+  LiveDirectoryService,
+  type LiveEventReference,
+  type LiveListing,
+} from "./live-directory/live-directory.service.js";
 
 /**
  * Live sessions have no product-level time limit — a host can stay live
@@ -473,7 +477,12 @@ export class LiveService {
   }
   async start(
     userId: string,
-    input: { title: string; mode: "video" | "voice"; chatEnabled: boolean },
+    input: {
+      title: string;
+      mode: "video" | "voice";
+      chatEnabled: boolean;
+      event?: LiveEventReference | undefined;
+    },
   ) {
     const config = await this.getConfig();
     if (!config.liveEnabled) {
@@ -481,28 +490,38 @@ export class LiveService {
     }
     const user = await this.actor(userId);
     await this.hostAccess.assertEligible(userId);
-    const verified = await this.db.organisation.findFirst({
-      where: {
-        ownerId: userId,
-        verificationStatus: "VERIFIED",
-        deletedAt: null,
-      },
-    });
     const id = `eventis-live-${userId}`;
     const directory = await this.list();
     const existing = await this.call<{ rooms?: Room[] }>("ListRooms", {
       names: [id],
     });
+    const now = this.clock.now().getTime();
     let listing = existing.rooms?.[0] && this.listing(existing.rooms[0]);
-    if (!listing) {
+    if (listing) {
+      // Refresh metadata so re-entering Go Live respects newly chosen title,
+      // Video/Audio mode, chat toggle, and linked event instead of stale state.
+      const { event: _oldEvent, ...rest } = listing;
+      listing = {
+        ...rest,
+        title: input.title,
+        mode: input.mode,
+        chatEnabled: input.chatEnabled,
+        endsAt: now + LIVE_KEEPALIVE_MS,
+        availableUntil: now + LIVE_KEEPALIVE_MS,
+        ...(input.event ? { event: input.event } : {}),
+      };
+      await this.call(
+        "UpdateRoomMetadata",
+        { room: id, metadata: JSON.stringify(listing) },
+        id,
+      );
+    } else {
       if (directory.occupied >= 5) throw AppError.rateLimited(30);
-      const now = this.clock.now().getTime();
       listing = {
         id,
         host: {
           id: userId,
           name:
-            verified?.name ||
             user.displayName ||
             user.firstName ||
             "Eventis host",
@@ -510,6 +529,7 @@ export class LiveService {
         },
         title: input.title,
         mode: input.mode,
+        ...(input.event ? { event: input.event } : {}),
         startedAt: now,
         endsAt: now + LIVE_KEEPALIVE_MS,
         availableUntil: now + LIVE_KEEPALIVE_MS,

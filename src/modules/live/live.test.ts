@@ -36,6 +36,19 @@ function service(configured = true) {
   return new LiveService(
     env,
     {
+      eventisGlobalSettings: {
+        findUnique: () =>
+          Promise.resolve({
+            coinsEnabled: false,
+            giftsEnabled: false,
+            liveEnabled: true,
+            storiesEnabled: true,
+            maintenanceMode: false,
+          }),
+      },
+      organisation: {
+        findFirst: () => Promise.resolve(null),
+      },
       user: {
         findUnique: ({ where }: { where: { id: string } }) =>
           Promise.resolve({
@@ -163,6 +176,61 @@ describe("real Live directory and media authorization", () => {
       expect(video.canSubscribe).toBe(true);
       // No Live-directory lookup (no fetch to the LiveKit room API) was needed.
       expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+  it("persists linked event metadata when starting a new Live room", async () => {
+    const fetch = spyOn(globalThis, "fetch");
+    fetch.mockResolvedValueOnce(Response.json({ rooms: [] })); // list()
+    fetch.mockResolvedValueOnce(Response.json({ rooms: [] })); // existing check
+    fetch.mockResolvedValueOnce(Response.json({})); // CreateRoom
+    try {
+      const linked = {
+        id: "evt-123",
+        title: "Kigali Sound Fest",
+        date: "2026-12-31",
+        time: "20:00",
+        location: "Main Arena",
+        description: "Live concert",
+        isPaid: true,
+        price: 10000,
+        currency: "RWF",
+      };
+      const res = await service().start(host, {
+        title: "Backstage warmup",
+        mode: "video",
+        chatEnabled: true,
+        event: linked,
+      });
+      expect(res.listing.event?.id).toBe("evt-123");
+      const createCall = fetch.mock.calls[2]?.[1] as RequestInit;
+      const body = JSON.parse(createCall.body as string) as { metadata: string };
+      const meta = JSON.parse(body.metadata) as { event?: { id: string } };
+      expect(meta.event?.id).toBe("evt-123");
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+  it("updates mode, title, chatEnabled, and linked event when re-starting an existing room", async () => {
+    const fetch = spyOn(globalThis, "fetch");
+    fetch.mockResolvedValueOnce(
+      Response.json({ rooms: [{ name: id, metadata: JSON.stringify(listing), num_participants: 1 }] }),
+    ); // list()
+    fetch.mockResolvedValueOnce(
+      Response.json({ rooms: [{ name: id, metadata: JSON.stringify(listing), num_participants: 1 }] }),
+    ); // existing check
+    fetch.mockResolvedValueOnce(Response.json({})); // UpdateRoomMetadata
+    try {
+      const res = await service().start(host, {
+        title: "Switched to Audio",
+        mode: "voice",
+        chatEnabled: false,
+      });
+      expect(res.listing.title).toBe("Switched to Audio");
+      expect(res.listing.mode).toBe("voice");
+      expect(res.listing.chatEnabled).toBe(false);
+      expect(fetch.mock.calls[2]?.[0]).toContain("UpdateRoomMetadata");
     } finally {
       fetch.mockRestore();
     }
