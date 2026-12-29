@@ -18,10 +18,14 @@ import { z } from "zod";
 import {
   CurrentUser,
 } from "../../../common/decorators/current-user.decorator.js";
-import { Roles } from "../../../common/decorators/roles.decorator.js";
+import {
+  ConsoleAccess,
+  Roles,
+} from "../../../common/decorators/roles.decorator.js";
 import { AppError } from "../../../common/errors/app-error.js";
 import {
   AuthGuard,
+  Public,
   type AuthenticatedUser,
 } from "../../../common/guards/auth.guard.js";
 import { RolesGuard } from "../../../common/guards/roles.guard.js";
@@ -62,6 +66,37 @@ const supportListSchema = pageSchema.extend({
 const supportStatusSchema = z.object({
   status: z.enum(["OPEN", "IN_PROGRESS", "RESOLVED"]),
 });
+const contactMessageCreateSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "Please enter your name")
+    .max(120, "Name is too long"),
+  email: z
+    .string()
+    .trim()
+    .email("Please enter a valid email address")
+    .max(255),
+  message: z
+    .string()
+    .trim()
+    .min(5, "Please write a short message")
+    .max(5000, "Message is too long"),
+  website: z.string().max(200).optional(),
+});
+const contactMessageListSchema = pageSchema.extend({
+  status: z.enum(["OPEN", "IN_PROGRESS", "RESOLVED"]).optional(),
+  q: z.string().trim().max(120).optional(),
+});
+const contactMessageUpdateSchema = z
+  .object({
+    status: z.enum(["OPEN", "IN_PROGRESS", "RESOLVED"]).optional(),
+    adminNote: z.string().trim().max(2000).nullable().optional(),
+  })
+  .refine(
+    (value) => value.status !== undefined || value.adminNote !== undefined,
+    { message: "Provide a status or adminNote to update" },
+  );
 
 @Controller({ version: "1" })
 @UseGuards(AuthGuard, RolesGuard)
@@ -141,6 +176,58 @@ export class SupportController {
     body: z.infer<typeof supportStatusSchema>,
   ) {
     return this.support.updateStatus(params.id, body.status);
+  }
+
+  @Public()
+  @Post("contact-messages")
+  createContactMessage(
+    @Req() req: FastifyRequest,
+    @Body(zodPipe(contactMessageCreateSchema))
+    body: z.infer<typeof contactMessageCreateSchema>,
+  ) {
+    const forwarded = req.headers["x-forwarded-for"];
+    const clientIp =
+      typeof forwarded === "string"
+        ? forwarded.split(",")[0]?.trim()
+        : Array.isArray(forwarded)
+          ? forwarded[0]?.trim()
+          : req.ip;
+    return this.support.createContactMessage({
+      name: body.name,
+      email: body.email,
+      message: body.message,
+      website: body.website,
+      ipAddress: clientIp ?? null,
+    });
+  }
+
+  @Roles("admin")
+  @ConsoleAccess("reports:manage")
+  @Get("admin/contact-messages")
+  listContactMessages(
+    @Query(zodPipe(contactMessageListSchema))
+    query: z.infer<typeof contactMessageListSchema>,
+  ) {
+    return this.support.listContactMessages({
+      page: query.page,
+      limit: query.limit,
+      status: query.status,
+      q: query.q,
+    });
+  }
+
+  @Roles("admin")
+  @ConsoleAccess("reports:manage")
+  @Patch("admin/contact-messages/:id")
+  updateContactMessage(
+    @Param(zodPipe(idParamSchema)) params: z.infer<typeof idParamSchema>,
+    @Body(zodPipe(contactMessageUpdateSchema))
+    body: z.infer<typeof contactMessageUpdateSchema>,
+  ) {
+    return this.support.updateContactMessage(params.id, {
+      status: body.status,
+      adminNote: body.adminNote,
+    });
   }
 }
 

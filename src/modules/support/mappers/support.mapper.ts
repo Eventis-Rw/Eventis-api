@@ -1,4 +1,4 @@
-import type { SupportReport, Upload } from "@prisma/client";
+import type { ContactMessage, SupportReport, Upload } from "@prisma/client";
 
 export function toUploadResponse(row: Upload) {
   return {
@@ -23,6 +23,19 @@ export function toSupportReportResponse(row: SupportReport) {
     screenshotKey: row.screenshotKey,
     diagnostics: row.diagnostics,
     status: row.status,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function toContactMessageResponse(row: ContactMessage) {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    message: row.message,
+    status: row.status,
+    adminNote: row.adminNote,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
