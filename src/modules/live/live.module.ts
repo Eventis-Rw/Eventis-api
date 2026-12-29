@@ -32,10 +32,23 @@ import {
   LiveService,
   type AdminLiveParticipantAction,
 } from "./live.service.js";
+const liveEventRefSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  title: z.string().trim().min(1).max(140),
+  image: z.string().trim().max(1200).optional(),
+  date: z.string().trim().max(60),
+  time: z.string().trim().max(40),
+  location: z.string().trim().max(180),
+  description: z.string().trim().max(1000),
+  isPaid: z.boolean(),
+  price: z.number().min(0),
+  currency: z.string().trim().max(12),
+});
 const startSchema = z.object({
   title: z.string().trim().min(1).max(80),
   mode: z.enum(["video", "voice"]),
   chatEnabled: z.boolean().default(true),
+  event: liveEventRefSchema.optional(),
 });
 const topicSchema = z.object({
   title: z.string().trim().max(80),
