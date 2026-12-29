@@ -1611,6 +1611,22 @@ model SupportReport {
   @@map("support_reports")
 }
 
+model ContactMessage {
+  id        String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String        @db.VarChar(120)
+  email     String        @db.VarChar(255)
+  message   String        @db.Text
+  status    SupportStatus @default(OPEN)
+  adminNote String?       @map("admin_note") @db.Text
+  ipAddress String?       @map("ip_address") @db.VarChar(64)
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status, createdAt], map: "contact_messages_status_idx")
+  @@index([createdAt], map: "contact_messages_created_idx")
+  @@map("contact_messages")
+}
+
 enum DeletionChannel {
   SMS
   EMAIL
