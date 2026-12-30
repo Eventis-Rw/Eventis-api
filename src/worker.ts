@@ -12,6 +12,7 @@ import {
   runtimeName,
   runtimeVersion,
 } from "./infrastructure/runtime/runtime.js";
+import { AssistantService } from "./modules/assistant/index.js";
 import { EngagementService } from "./modules/engagement/index.js";
 import { LiveCoinsReconciliationService } from "./modules/live/live-coins/application/live-coins-reconciliation.service.js";
 import { PaymentReconciliationService } from "./modules/payments/application/payment-reconciliation.service.js";
@@ -81,6 +82,18 @@ async function bootstrap(): Promise<void> {
   };
   await runAccountPurge();
   setInterval(() => void runAccountPurge(), 15 * 60 * 1000);
+
+  const assistant = app.get(AssistantService);
+  const runAssistantPurge = async () => {
+    try {
+      const count = await assistant.purgeExpired();
+      if (count) logger.log(`Deleted ${count} expired assistant message(s)`);
+    } catch (error) {
+      logger.error("Could not delete expired assistant messages", error);
+    }
+  };
+  await runAssistantPurge();
+  setInterval(() => void runAssistantPurge(), 60 * 60 * 1000);
 
   const env = app.get<Env>(ENV);
   const reconciliation = app.get(LiveCoinsReconciliationService);

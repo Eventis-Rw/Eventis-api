@@ -8,4 +8,5 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Evie, the AI support assistant for Eventis and FindLove (`/v1/assistant`).
 - Initial repository structure, engineering standards, CI and documentation.

@@ -9,6 +9,7 @@ import { PrismaModule } from "./infrastructure/database/prisma.module.js";
 import { StorageModule } from "./infrastructure/storage/storage.module.js";
 import { AdminDashboardModule } from "./modules/admin-dashboard/index.js";
 import { AnalyticsModule } from "./modules/analytics/index.js";
+import { AssistantModule } from "./modules/assistant/index.js";
 import { ChatModule } from "./modules/chat/index.js";
 import { EngagementModule } from "./modules/engagement/index.js";
 import { EventInstallmentsModule } from "./modules/event-installments/index.js";
@@ -76,6 +77,7 @@ import { TicketingModule } from "./modules/ticketing/index.js";
     AnalyticsModule,
     FindLoveModule,
     SupportModule,
+    AssistantModule,
     AdminDashboardModule,
     TicketingModule,
   ],

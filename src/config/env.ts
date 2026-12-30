@@ -154,6 +154,17 @@ const envSchema = z
       .default("false")
       .transform((value) => value === "true"),
 
+    /** Evie, the support assistant. Without a key she only offers the support contacts. */
+    OPENROUTER_API_KEY: optionalString,
+    ASSISTANT_MODEL: z.string().min(1).default("anthropic/claude-sonnet-5.6"),
+    /** Tried by OpenRouter when the main model is down. */
+    ASSISTANT_FALLBACK_MODEL: z
+      .string()
+      .min(1)
+      .default("anthropic/claude-haiku-5.5"),
+    /** Spending cap: AI replies allowed in any 24 hours, across all users. */
+    ASSISTANT_DAILY_MESSAGE_LIMIT: z.coerce.number().int().min(0).default(2000),
+
     /** Gates the Live coins checkout route. Off until a real payment flow ships. */
     LIVE_COINS_PURCHASE_ENABLED: z
       .enum(["true", "false"])
