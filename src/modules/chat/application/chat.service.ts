@@ -310,9 +310,9 @@ export class ChatService {
         userIds: ["You can only include yourself in a direct conversation"],
       });
     }
-    if (requested.length === 0 || requested.length > 99) {
+    if (requested.length > 99) {
       throw AppError.validation({
-        userIds: ["A conversation must include 1 to 99 user IDs"],
+        userIds: ["A conversation can include at most 99 other users"],
       });
     }
     if (type === "DIRECT" && requested.length !== 1) {
@@ -320,16 +320,13 @@ export class ChatService {
         userIds: ["Direct conversations require exactly one user ID"],
       });
     }
-    if (type === "GROUP" && requested.length < 1) {
-      throw AppError.validation({
-        userIds: ["Group conversations require at least one other member"],
-      });
-    }
-    const profiles = await this.users.byIds(requested);
-    if (profiles.length !== requested.length) {
-      throw AppError.validation({
-        userIds: ["One or more users are unavailable"],
-      });
+    if (requested.length > 0) {
+      const profiles = await this.users.byIds(requested);
+      if (profiles.length !== requested.length) {
+        throw AppError.validation({
+          userIds: ["One or more users are unavailable"],
+        });
+      }
     }
     const service = input.service ?? DEFAULT_MESSAGING_SERVICE;
     const peerId = type === "DIRECT" ? requested[0]! : (requested[0] ?? null);
@@ -1633,10 +1630,7 @@ export class ChatService {
         }
       }
       try {
-        await this.chat.updateMessage({
-          id: message.id,
-          deletedAt: this.clock.now(),
-        });
+        await this.chat.hardDeleteMessage(message.id);
       } catch (cleanupError) {
         cleanupErrors.push(cleanupError);
       }
@@ -2399,13 +2393,37 @@ export class ChatService {
     return facts;
   }
 
+  async relayActivity(
+    userId: string,
+    conversationId: string,
+    activity: "typing" | "recording" | "recording_video" | "idle",
+  ): Promise<void> {
+    const conversation = await this.requireConversation(userId, conversationId);
+    const recipients = conversation.participants
+      .filter((p) => p.userId !== userId && p.status === "ACTIVE")
+      .map((p) => p.userId);
+    if (!recipients.length) return;
+    const [profile] = await this.users.byIds([userId]);
+    const userName = profile?.displayName || profile?.firstName || undefined;
+    this.realtime.emitToUsers(recipients, "chat:activity", {
+      conversationId,
+      userId,
+      ...(userName ? { userName } : {}),
+      activity,
+      service: conversation.service,
+      at: this.clock.now().toISOString(),
+    });
+  }
+
   private async assertCanSend(
     userId: string,
     conversation: ConversationRecord,
   ) {
-    const peerId =
-      conversation.participants.find((item) => item.userId !== userId)
-        ?.userId ?? userId;
+    const isDirect = conversation.type === "DIRECT";
+    const peerId = isDirect
+      ? (conversation.participants.find((item) => item.userId !== userId)
+          ?.userId ?? userId)
+      : userId;
     const facts = await this.chat.loadMessagingFacts({
       service: conversation.service,
       actorId: userId,
@@ -2421,7 +2439,7 @@ export class ChatService {
         peerId,
         contextId: conversation.contextId,
         now: this.clock.now(),
-        blocked: facts.blocked,
+        blocked: isDirect ? facts.blocked : false,
         actor: facts.actor,
         connection: facts.connection,
         event: facts.event,

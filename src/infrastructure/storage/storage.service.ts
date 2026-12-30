@@ -42,8 +42,15 @@ export const ALLOWED_CHAT_MIMES = [
   "image/webp",
   "application/pdf",
   "text/plain",
+  "text/csv",
   "application/msword",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/zip",
+  "application/x-zip-compressed",
   "audio/mpeg",
   "audio/mp4",
   "audio/aac",
@@ -196,7 +203,7 @@ export class StorageService {
     if (
       file.mimetype.startsWith("image/")
     ) {
-      this.validateImage(file, fieldName);
+      this.validateImage(file, fieldName, MAX_CHAT_FILE_SIZE);
     }
   }
 

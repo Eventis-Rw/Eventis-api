@@ -70,7 +70,7 @@ const contactSchema = z.object({
 });
 const serviceSchema = z.enum(["FINDLOVE", "EVENTIS"]);
 const createConversationSchema = z.object({
-  userIds: z.array(z.string().uuid()).min(1).max(99),
+  userIds: z.array(z.string().uuid()).min(0).max(99).default([]),
   service: serviceSchema.optional(),
   contextId: z.string().uuid().nullable().optional(),
   type: z.enum(["DIRECT", "GROUP"]).optional(),

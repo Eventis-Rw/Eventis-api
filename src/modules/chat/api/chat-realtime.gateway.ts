@@ -25,6 +25,15 @@ const callSignalSchema = z.object({
   callId: z.string().uuid(),
   signal: z.record(z.string(), z.unknown()),
 });
+const activitySchema = z.object({
+  conversationId: z.string().uuid(),
+  activity: z.enum(["typing", "recording", "recording_video", "idle"]).optional(),
+  isTyping: z.boolean().optional(),
+  typing: z.boolean().optional(),
+  isRecording: z.boolean().optional(),
+  recording: z.boolean().optional(),
+  kind: z.enum(["typing", "recording", "recording_video", "idle"]).optional(),
+});
 
 type Acknowledge = (
   result: { ok: true; data?: unknown } | { ok: false; error: string },
@@ -186,6 +195,36 @@ export class ChatRealtimeGateway implements OnModuleDestroy {
         });
       },
     );
+
+    const handleActivity = (
+      payload: unknown,
+      fallback: "typing" | "recording" | "recording_video" | "idle",
+    ) => {
+      const parsed = activitySchema.safeParse(payload);
+      if (!parsed.success) return;
+      const d = parsed.data;
+      let resolved: "typing" | "recording" | "recording_video" | "idle" =
+        d.activity ?? d.kind ?? fallback;
+      if (d.isTyping === false || d.typing === false || d.isRecording === false || d.recording === false) {
+        resolved = "idle";
+      }
+      void this.chat
+        .relayActivity(userId, d.conversationId, resolved)
+        .catch(() => {});
+    };
+
+    socket.on("chat:activity", (p: unknown) => handleActivity(p, "typing"));
+    socket.on("chat:typing", (p: unknown) => handleActivity(p, "typing"));
+    socket.on("chat:typing:start", (p: unknown) => handleActivity(p, "typing"));
+    socket.on("chat:typing:stop", (p: unknown) => handleActivity(p, "idle"));
+    socket.on("chat:recording", (p: unknown) => handleActivity(p, "recording"));
+    socket.on("chat:recording_video", (p: unknown) =>
+      handleActivity(p, "recording_video"),
+    );
+    socket.on("chat:recording:start", (p: unknown) =>
+      handleActivity(p, "recording"),
+    );
+    socket.on("chat:recording:stop", (p: unknown) => handleActivity(p, "idle"));
   }
 
   private async handle<T>(
