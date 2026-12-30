@@ -50,9 +50,18 @@ export class LiveDirectoryService {
     return !!(this.env.LIVEKIT_URL && this.env.LIVEKIT_API_KEY && this.env.LIVEKIT_API_SECRET);
   }
 
-  async signed(video: Record<string, unknown>, identity?: string, name?: string) {
+  async signed(
+    video: Record<string, unknown>,
+    identity?: string,
+    name?: string,
+    metadata?: string,
+  ) {
     if (!this.configured()) throw AppError.forbidden("Live broadcasting is not configured yet.");
-    let token = new SignJWT({ video, ...(name ? { name } : {}) })
+    let token = new SignJWT({
+      video,
+      ...(name ? { name } : {}),
+      ...(metadata ? { metadata } : {}),
+    })
       .setProtectedHeader({ alg: "HS256" })
       .setIssuer(this.env.LIVEKIT_API_KEY!)
       .setIssuedAt()

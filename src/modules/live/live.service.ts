@@ -83,8 +83,13 @@ export class LiveService {
   configured() {
     return this.directory.configured();
   }
-  signed(video: Record<string, unknown>, identity?: string, name?: string) {
-    return this.directory.signed(video, identity, name);
+  signed(
+    video: Record<string, unknown>,
+    identity?: string,
+    name?: string,
+    metadata?: string,
+  ) {
+    return this.directory.signed(video, identity, name, metadata);
   }
   call<T>(method: string, body: Record<string, unknown> = {}, room?: string): Promise<T> {
     return this.directory.call<T>(method, body, room);
@@ -565,6 +570,10 @@ export class LiveService {
   }
   async token(id: string, userId: string) {
     const user = await this.actor(userId);
+    const avatarMeta =
+      user.avatarUrl?.startsWith("http") && user.avatarUrl.length <= 300
+        ? JSON.stringify({ avatar: user.avatarUrl })
+        : undefined;
     if (GROUP_CALL_ROOM_RE.test(id)) {
       // Every participant in a group/multi-party chat call is a symmetric
       // peer (unlike a Live broadcast's host/viewer split), so everyone can
@@ -579,9 +588,11 @@ export class LiveService {
             canSubscribe: true,
             canPublish: true,
             canPublishData: true,
+            canUpdateOwnMetadata: true,
           },
           `caller-${userId}`,
           user.displayName || user.firstName || "Guest",
+          avatarMeta,
         ),
       };
     }
@@ -597,9 +608,11 @@ export class LiveService {
           canSubscribe: true,
           canPublish: host,
           canPublishData: true,
+          canUpdateOwnMetadata: true,
         },
         `${host ? "host" : "viewer"}-${userId}`,
         user.displayName || user.firstName || "Guest",
+        avatarMeta,
       ),
     };
   }
@@ -660,6 +673,7 @@ export class LiveService {
             canPublish: allow,
             canSubscribe: true,
             canPublishData: true,
+            canUpdateOwnMetadata: true,
           },
         },
         id,

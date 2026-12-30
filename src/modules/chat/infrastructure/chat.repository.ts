@@ -1339,11 +1339,18 @@ export class ChatRepository {
           ? { status: "SENT" }
           : { status: { in: ["SENT", "DELIVERED"] } }),
       };
+      if (input.status === "READ") {
+        // Fill deliveredAt only on receipts that don't have one yet so original delivery time is preserved.
+        await tx.messageReceipt.updateMany({
+          where: { ...where, deliveredAt: null },
+          data: { deliveredAt: input.at },
+        });
+      }
       const updated = await tx.messageReceipt.updateMany({
         where,
         data:
           input.status === "READ"
-            ? { status: "READ", readAt: input.at, deliveredAt: input.at }
+            ? { status: "READ", readAt: input.at }
             : { status: "DELIVERED", deliveredAt: input.at },
       });
       if (input.status === "READ") {
@@ -1353,6 +1360,13 @@ export class ChatRepository {
         });
       }
       return updated.count;
+    });
+  }
+
+  async hardDeleteMessage(id: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.messageReceipt.deleteMany({ where: { messageId: id } });
+      await tx.message.delete({ where: { id } }).catch(() => {});
     });
   }
 
