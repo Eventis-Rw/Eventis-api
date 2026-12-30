@@ -9,7 +9,7 @@ export type LiveKitRoom = { name: string; metadata?: string; num_participants?: 
 export type LiveEventReference = {
   id: string;
   title: string;
-  image?: string;
+  image?: string | undefined;
   date: string;
   time: string;
   location: string;
