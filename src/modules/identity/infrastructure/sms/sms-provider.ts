@@ -4,6 +4,9 @@ export interface SendSmsInput {
   to: string;
 
   message: string;
+
+  /** Raw 6-digit OTP when available (used by WhatsApp Authentication templates). */
+  otpCode?: string;
 }
 
 export interface SmsProvider {

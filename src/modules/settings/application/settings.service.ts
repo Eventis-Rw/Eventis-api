@@ -217,6 +217,7 @@ export class SettingsService {
       await this.sms.send({
         to: phone,
         message: `Your Eventis verification code is ${code}. It expires in 10 minutes.`,
+        otpCode: code,
       });
     } catch (error) {
       throw new AppError(
@@ -302,6 +303,7 @@ export class SettingsService {
         await this.sms.send({
           to: user.phone!,
           message: `Your Eventis account deletion code is ${code}. It expires in 10 minutes.`,
+          otpCode: code,
         });
       } catch (error) {
         throw new AppError(

@@ -96,8 +96,15 @@ const envSchema = z
     PAYPACK_SUBSCRIPTIONS_WEBHOOK_SECRET: optionalString,
     PAYPACK_SUBSCRIPTIONS_WEBHOOK_MODE: z.enum(["development", "production"]).default("development"),
 
-    /** `fake` for local/tests; `africas_talking` for real SMS via AT. */
-    SMS_PROVIDER: z.enum(["fake", "africas_talking"]).default("fake"),
+    /** `fake` for local/tests; `africas_talking` for SMS; `whatsapp_meta` for Meta WhatsApp Cloud API; `whatsapp_with_sms_fallback` for WhatsApp primary with AT SMS fallback. */
+    SMS_PROVIDER: z
+      .enum([
+        "fake",
+        "africas_talking",
+        "whatsapp_meta",
+        "whatsapp_with_sms_fallback",
+      ])
+      .default("fake"),
     AT_USERNAME: optionalString,
     AT_API_KEY: optionalString,
 
@@ -109,6 +116,13 @@ const envSchema = z
     AT_SENDER_ID: optionalString,
     /** @deprecated Prefer AT_API_KEY. Kept so older .env files still boot. */
     SMS_API_KEY: optionalString,
+
+    /** Meta WhatsApp Cloud API credentials for OTP verification. */
+    META_WHATSAPP_TOKEN: optionalString,
+    META_WHATSAPP_PHONE_NUMBER_ID: optionalString,
+    META_WHATSAPP_TEMPLATE_NAME: z.string().min(1).default("eventis_otp_code"),
+    META_WHATSAPP_TEMPLATE_LANG: z.string().min(1).default("en_US"),
+    META_WHATSAPP_API_VERSION: z.string().min(1).default("v21.0"),
 
     /** Optional public STUN hosts and coturn shared-secret credentials for calls. */
     CALL_STUN_URLS: optionalString,
@@ -318,19 +332,47 @@ const envSchema = z
     path: ["SMS_PROVIDER"],
   })
   .refine(
-    (e) => e.SMS_PROVIDER !== "africas_talking" || Boolean(e.AT_USERNAME),
+    (e) =>
+      (e.SMS_PROVIDER !== "africas_talking" &&
+        e.SMS_PROVIDER !== "whatsapp_with_sms_fallback") ||
+      Boolean(e.AT_USERNAME),
     {
-      message: "AT_USERNAME is required when SMS_PROVIDER=africas_talking",
+      message:
+        "AT_USERNAME is required when SMS_PROVIDER uses Africa's Talking",
       path: ["AT_USERNAME"],
     },
   )
   .refine(
     (e) =>
-      e.SMS_PROVIDER !== "africas_talking" ||
+      (e.SMS_PROVIDER !== "africas_talking" &&
+        e.SMS_PROVIDER !== "whatsapp_with_sms_fallback") ||
       Boolean(e.AT_API_KEY || e.SMS_API_KEY),
     {
-      message: "AT_API_KEY is required when SMS_PROVIDER=africas_talking",
+      message:
+        "AT_API_KEY is required when SMS_PROVIDER uses Africa's Talking",
       path: ["AT_API_KEY"],
+    },
+  )
+  .refine(
+    (e) =>
+      (e.SMS_PROVIDER !== "whatsapp_meta" &&
+        e.SMS_PROVIDER !== "whatsapp_with_sms_fallback") ||
+      Boolean(e.META_WHATSAPP_TOKEN),
+    {
+      message:
+        "META_WHATSAPP_TOKEN is required when SMS_PROVIDER uses Meta WhatsApp",
+      path: ["META_WHATSAPP_TOKEN"],
+    },
+  )
+  .refine(
+    (e) =>
+      (e.SMS_PROVIDER !== "whatsapp_meta" &&
+        e.SMS_PROVIDER !== "whatsapp_with_sms_fallback") ||
+      Boolean(e.META_WHATSAPP_PHONE_NUMBER_ID),
+    {
+      message:
+        "META_WHATSAPP_PHONE_NUMBER_ID is required when SMS_PROVIDER uses Meta WhatsApp",
+      path: ["META_WHATSAPP_PHONE_NUMBER_ID"],
     },
   )
   .refine((e) => e.NODE_ENV !== "production" || e.EMAIL_PROVIDER !== "fake", {
