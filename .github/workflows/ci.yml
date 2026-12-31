@@ -97,7 +97,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: vps-dev
-      url: http://139.84.244.29:3000
+      url: https://api.eventis.today
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -119,4 +119,4 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -i ~/.ssh/eventis-deploy root@139.84.244.29 "deploy $RELEASE_SHA" < release/app.tar.gz
       - name: Verify public gateway
-        run: curl --fail --retry 8 --retry-delay 5 --retry-all-errors http://139.84.244.29:3000/readyz
+        run: curl --fail --retry 8 --retry-delay 5 --retry-all-errors https://api.eventis.today/readyz
