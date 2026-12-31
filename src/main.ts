@@ -22,6 +22,11 @@ import {
   runtimeVersion,
 } from "./infrastructure/runtime/runtime.js";
 import { ChatRealtimeGateway } from "./modules/chat/index.js";
+import {
+  MonitoringAlertService,
+  MonitoringTelemetryService,
+  TelegramBotService,
+} from "./modules/monitoring/index.js";
 import { VenueRealtimeGateway } from "./modules/ticketing/index.js";
 import { openApiDocument } from "./openapi.js";
 
@@ -51,6 +56,51 @@ async function bootstrap(): Promise<void> {
   app.setGlobalPrefix("api", { exclude: ["healthz", "readyz"] });
 
   const fastify = app.getHttpAdapter().getInstance();
+
+  const monitoringTelemetry = app.get(MonitoringTelemetryService);
+  const monitoringAlerts = app.get(MonitoringAlertService);
+  const telegramBot = app.get(TelegramBotService);
+
+  type MonitoredRequest = {
+    _monStartMs?: number;
+    _monErrorMessage?: string;
+    method: string;
+    url: string;
+    id?: string;
+    ip?: string;
+    headers: Record<string, string | string[] | undefined>;
+  };
+
+  fastify.addHook("onRequest", (request, _reply, done) => {
+    (request as unknown as MonitoredRequest)._monStartMs = Date.now();
+    done();
+  });
+
+  fastify.addHook("onError", (request, _reply, error, done) => {
+    (request as unknown as MonitoredRequest)._monErrorMessage =
+      error instanceof Error ? error.message.slice(0, 300) : "Unhandled error";
+    done();
+  });
+
+  fastify.addHook("onResponse", (request, reply, done) => {
+    try {
+      const req = request as unknown as MonitoredRequest;
+      const started = req._monStartMs ?? Date.now();
+      const durationMs = Math.max(0, Date.now() - started);
+      monitoringTelemetry.recordHttpExchange({
+        method: req.method,
+        url: req.url,
+        statusCode: reply.statusCode,
+        latencyMs: durationMs,
+        ...(req.id ? { requestId: String(req.id) } : {}),
+        ...(req._monErrorMessage ? { errorMessage: req._monErrorMessage } : {}),
+      });
+    } catch {
+      // Monitoring must never impact HTTP request handling.
+    }
+    done();
+  });
+
   fastify.get("/openapi.json", (_request, reply) =>
     reply.send(openApiDocument),
   );
@@ -105,6 +155,20 @@ async function bootstrap(): Promise<void> {
   new Logger("bootstrap").log(
     `Swagger UI: http://localhost:${env.PORT}/docs | OpenAPI: http://localhost:${env.PORT}/openapi.json`,
   );
+
+  if (env.MONITORING_ENABLED) {
+    void telegramBot.registerBotCommands().catch(() => undefined);
+    void monitoringAlerts
+      .recordEvent({
+        severity: "INFO",
+        category: "SYSTEM",
+        service: "Eventis API",
+        title: "API Server Started",
+        description: `Eventis API listening on :${env.PORT} (${env.NODE_ENV})`,
+        notify: false,
+      })
+      .catch(() => undefined);
+  }
 }
 
 void bootstrap();

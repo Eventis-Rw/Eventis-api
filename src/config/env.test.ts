@@ -87,6 +87,16 @@ describe("loadEnv", () => {
     );
   });
 
+  it("defaults monitoring and Telegram configuration safely", () => {
+    const env = loadEnv(valid);
+    expect(env.MONITORING_ENABLED).toBe(true);
+    expect(env.MONITORING_TIMEZONE).toBe("Africa/Kigali");
+    expect(env.MONITORING_DAILY_REPORT_HOUR).toBe(7);
+    expect(env.MONITORING_DAILY_REPORT_MINUTE).toBe(0);
+    expect(env.MONITORING_ALERT_COOLDOWN_MINUTES).toBe(15);
+    expect(env.TELEGRAM_POLLING_ENABLED).toBe(false);
+  });
+
   it("never puts a secret value in the error message", () => {
     try {
       loadEnv({ ...valid, JWT_ACCESS_SECRET: "supersecretvalue" });
