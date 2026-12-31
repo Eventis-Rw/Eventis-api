@@ -548,6 +548,9 @@ export class LiveService {
         maxParticipants: 0,
         metadata: JSON.stringify(listing),
       });
+      if (input.event) {
+        void this.notifyLiveSessionStarted(userId, listing, input.event, now);
+      }
     }
     return {
       kind: "room",
@@ -557,6 +560,47 @@ export class LiveService {
       controlToken: "session",
     };
   }
+  /**
+   * Best-effort notification fan-out for a brand-new live broadcast linked to
+   * an event. There's no generic "follow a host" relationship in this app, so
+   * the closest reliable audience is the people who already saved that event
+   * — only called from the CreateRoom branch of start(), never on a metadata
+   * refresh of an already-live room, so re-entering Go Live doesn't re-notify.
+   */
+  private async notifyLiveSessionStarted(
+    hostUserId: string,
+    listing: LiveListing,
+    event: LiveEventReference,
+    startedAt: number,
+  ): Promise<void> {
+    try {
+      const savers = await this.db.savedEvent.findMany({
+        where: { eventId: event.id, userId: { not: hostUserId } },
+        select: { userId: true },
+      });
+      if (!savers.length) return;
+      await this.db.notification.createMany({
+        data: savers.map((saver) => ({
+          userId: saver.userId,
+          category: "EVENTS" as const,
+          type: "LIVE_SESSION_STARTED",
+          title: `${listing.host.name} is live`,
+          body: `${listing.host.name} started a live session for ${event.title}.`,
+          data: {
+            type: "live_session_started",
+            roomName: listing.id,
+            eventId: event.id,
+            hostId: hostUserId,
+          },
+          dedupeKey: `live-started:${listing.id}:${startedAt}`,
+        })),
+        skipDuplicates: true,
+      });
+    } catch {
+      // Best-effort; a notification failure must never block going live.
+    }
+  }
+
   async watch(id: string, userId: string) {
     await this.actor(userId);
     const listing = await this.room(id);

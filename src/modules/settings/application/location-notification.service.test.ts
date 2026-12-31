@@ -6,9 +6,9 @@ import { FixedClock } from "../../../common/clock.js";
 import { LocationNotificationService } from "./location-notification.service.js";
 
 describe("location event notifications", () => {
-  it("notifies once for an event in range and queues push delivery", async () => {
+  it("notifies once for an event in range by recording a single Notification row", async () => {
     let markerCreated = false;
-    let pushCount = 0;
+    const notificationsCreated: unknown[] = [];
     const tx = {
       userNotificationPreference: { findUnique: () => Promise.resolve(null) },
       userLocationNotification: {
@@ -18,12 +18,10 @@ describe("location event notifications", () => {
           return Promise.resolve({});
         },
       },
-      notification: { create: () => Promise.resolve({}) },
-      pushToken: { findMany: () => Promise.resolve([{ id: "token-1" }]) },
-      pushDelivery: {
-        createMany: ({ data }: { data: unknown[] }) => {
-          pushCount += data.length;
-          return Promise.resolve({ count: data.length });
+      notification: {
+        create: ({ data }: { data: unknown }) => {
+          notificationsCreated.push(data);
+          return Promise.resolve({});
         },
       },
     };
@@ -59,6 +57,6 @@ describe("location event notifications", () => {
       latitude: -1.95,
       longitude: 30.06,
     })).toMatchObject({ accepted: true, notified: 0 });
-    expect(pushCount).toBe(1);
+    expect(notificationsCreated).toHaveLength(1);
   });
 });

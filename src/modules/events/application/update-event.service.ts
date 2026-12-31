@@ -9,6 +9,7 @@ import { applyEventUpdate, type EventStatus } from "../domain/event.js";
 import { EventRepository } from "../infrastructure/event.repository.js";
 
 import { EventChangeRegistry } from "./event-change.registry.js";
+import { EventPublishNotificationService } from "./event-publish-notification.service.js";
 
 export interface UpdateEventCoverFile {
   filename: string;
@@ -50,6 +51,7 @@ export class UpdateEventService {
   constructor(
     private readonly events: EventRepository,
     private readonly storage: StorageService,
+    private readonly publishNotifications: EventPublishNotificationService,
     @Optional() private readonly eventChanges?: EventChangeRegistry,
   ) {}
 
@@ -144,6 +146,10 @@ export class UpdateEventService {
 
       if (this.eventChanges) {
         await this.eventChanges.dispatchUpdated({ previous: existing, updated });
+      }
+
+      if (existing.status !== "published" && updated.status === "published") {
+        void this.publishNotifications.notifyEventPublished(updated);
       }
 
       return updated;

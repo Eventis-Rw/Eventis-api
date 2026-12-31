@@ -137,6 +137,9 @@ export class LocationNotificationService {
         deepLink: `eventis://event/${event.eventId}`,
         notificationType: "LOCATION_EVENT",
       };
+      // The `notification_push` Postgres trigger fans this insert out to
+      // every one of the user's devices as a real push — do not also queue
+      // push_deliveries here directly, or each device gets it twice.
       await tx.notification.create({
         data: {
           userId,
@@ -148,22 +151,6 @@ export class LocationNotificationService {
           dedupeKey: `location-event:${event.eventId}`,
         },
       });
-
-      const tokens = await tx.pushToken.findMany({
-        where: { userId },
-        select: { id: true },
-      });
-      if (tokens.length) {
-        await tx.pushDelivery.createMany({
-          data: tokens.map((token) => ({
-            tokenId: token.id,
-            userId,
-            title,
-            body,
-            data,
-          })),
-        });
-      }
       return true;
     }).catch((error: unknown) => {
       this.logger.warn(

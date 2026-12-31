@@ -2478,18 +2478,20 @@ export class TicketingRepository {
   }
 
   /**
-   * Persists a deduped in-app Notification row and returns the user's Expo
-   * push tokens so the notification service can dispatch a real push alert.
+   * Persists a deduped in-app Notification row. The `notification_push`
+   * Postgres trigger (see the push_deliveries migration) fans this out to
+   * every one of the user's registered devices on insert — callers must not
+   * also send a push directly, or the device gets it twice.
    */
-  async recordEventNotificationAndFetchTokens(input: {
+  async recordEventNotification(input: {
     userId: string;
     type: string;
     title: string;
     body: string;
     data: Record<string, unknown>;
     dedupeKey: string;
-  }): Promise<string[]> {
-    if (!isUuid(input.userId)) return [];
+  }): Promise<void> {
+    if (!isUuid(input.userId)) return;
 
     const existing = await this.prisma.notification.findUnique({
       where: {
@@ -2501,7 +2503,7 @@ export class TicketingRepository {
       select: { id: true },
     });
     if (existing) {
-      return [];
+      return;
     }
 
     await this.prisma.notification.create({
@@ -2515,12 +2517,6 @@ export class TicketingRepository {
         dedupeKey: input.dedupeKey,
       },
     });
-
-    const tokens = await this.prisma.pushToken.findMany({
-      where: { userId: input.userId },
-      select: { token: true },
-    });
-    return tokens.map((t) => t.token);
   }
 
   async getUserAttendanceStats(userId: string): Promise<UserEventAttendanceStats> {
