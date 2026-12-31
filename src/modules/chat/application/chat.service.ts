@@ -231,6 +231,9 @@ export class ChatService {
       normalized.flatMap((contact) => {
         if (!contact.phoneNumber) return [];
         const matched = byPhone.get(contact.phoneNumber);
+        if (contact.phoneNumber === self?.phone || matched?.id === userId) {
+          return [];
+        }
         const fallback = splitName(contact.name);
         return [
           {
@@ -1663,13 +1666,15 @@ export class ChatService {
   async listContactAliases(userId: string) {
     const rows = await this.chat.listContactAliases(userId);
     return {
-      items: rows.map((row) => ({
-        phone: row.phone,
-        contactUserId: row.contactUserId,
-        firstName: row.firstName,
-        lastName: row.lastName,
-        updatedAt: row.updatedAt.toISOString(),
-      })),
+      items: rows
+        .filter((row) => row.contactUserId !== userId)
+        .map((row) => ({
+          phone: row.phone,
+          contactUserId: row.contactUserId,
+          firstName: row.firstName,
+          lastName: row.lastName,
+          updatedAt: row.updatedAt.toISOString(),
+        })),
     };
   }
 
