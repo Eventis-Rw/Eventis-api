@@ -124,6 +124,7 @@ export class RequestOtpService {
       await this.sms.send({
         to: phone,
         message: buildOtpSmsMessage(code),
+        otpCode: code,
       });
     } catch (error) {
       if (error instanceof AppError) throw error;

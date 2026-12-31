@@ -31,6 +31,10 @@ import {
 } from "./infrastructure/identity.repository.js";
 import { AfricasTalkingSmsProvider } from "./infrastructure/sms/africas-talking.provider.js";
 import { FakeSmsProvider } from "./infrastructure/sms/fake-sms.provider.js";
+import {
+  MetaWhatsAppOtpProvider,
+  WhatsAppWithSmsFallbackProvider,
+} from "./infrastructure/sms/meta-whatsapp.provider.js";
 import { SMS_PROVIDER } from "./infrastructure/sms/sms-provider.js";
 import { TokenService } from "./infrastructure/token.service.js";
 
@@ -60,14 +64,35 @@ import { TokenService } from "./infrastructure/token.service.js";
     RolesGuard,
     FakeSmsProvider,
     AfricasTalkingSmsProvider,
+    MetaWhatsAppOtpProvider,
+    WhatsAppWithSmsFallbackProvider,
     {
       provide: SMS_PROVIDER,
-      inject: [ENV, FakeSmsProvider, AfricasTalkingSmsProvider],
+      inject: [
+        ENV,
+        FakeSmsProvider,
+        AfricasTalkingSmsProvider,
+        MetaWhatsAppOtpProvider,
+        WhatsAppWithSmsFallbackProvider,
+      ],
       useFactory: (
         env: Env,
         fake: FakeSmsProvider,
         at: AfricasTalkingSmsProvider,
-      ) => (env.SMS_PROVIDER === "africas_talking" ? at : fake),
+        whatsapp: MetaWhatsAppOtpProvider,
+        whatsappWithSmsFallback: WhatsAppWithSmsFallbackProvider,
+      ) => {
+        switch (env.SMS_PROVIDER) {
+          case "africas_talking":
+            return at;
+          case "whatsapp_meta":
+            return whatsapp;
+          case "whatsapp_with_sms_fallback":
+            return whatsappWithSmsFallback;
+          default:
+            return fake;
+        }
+      },
     },
   ],
   exports: [

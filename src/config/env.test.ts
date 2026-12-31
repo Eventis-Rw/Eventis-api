@@ -75,6 +75,35 @@ describe("loadEnv", () => {
     expect(env.AT_USERNAME).toBe("sandbox");
   });
 
+  it("refuses whatsapp_meta without Meta WhatsApp credentials", () => {
+    expect(() =>
+      loadEnv({ ...valid, SMS_PROVIDER: "whatsapp_meta" }),
+    ).toThrow(/META_WHATSAPP_TOKEN/);
+  });
+
+  it("accepts whatsapp_meta when Meta credentials are present", () => {
+    const env = loadEnv({
+      ...valid,
+      SMS_PROVIDER: "whatsapp_meta",
+      META_WHATSAPP_TOKEN: "EAA_test",
+      META_WHATSAPP_PHONE_NUMBER_ID: "123456789",
+    });
+    expect(env.SMS_PROVIDER).toBe("whatsapp_meta");
+    expect(env.META_WHATSAPP_TEMPLATE_NAME).toBe("eventis_otp_code");
+    expect(env.META_WHATSAPP_TEMPLATE_LANG).toBe("en_US");
+  });
+
+  it("requires both Meta and AT credentials for whatsapp_with_sms_fallback", () => {
+    expect(() =>
+      loadEnv({
+        ...valid,
+        SMS_PROVIDER: "whatsapp_with_sms_fallback",
+        META_WHATSAPP_TOKEN: "EAA_test",
+        META_WHATSAPP_PHONE_NUMBER_ID: "123456789",
+      }),
+    ).toThrow(/AT_USERNAME/);
+  });
+
   it("defaults JWT TTLs", () => {
     const env = loadEnv(valid);
     expect(env.JWT_ACCESS_TTL_SECONDS).toBe(900);
