@@ -20,9 +20,8 @@ function makeService(withCloudinary: boolean): StorageService {
   const env = {
     STORAGE_ENDPOINT: "http://localhost:9000",
     STORAGE_BUCKET: "eventis",
-    STORAGE_REGION: "us-east-1",
-    STORAGE_ACCESS_KEY: "minio",
-    STORAGE_SECRET_KEY: "miniosecret",
+    STORAGE_ACCESS_KEY_ID: "minio",
+    STORAGE_SECRET_ACCESS_KEY: "miniosecret",
     ...(withCloudinary
       ? {
           CLOUDINARY_CLOUD_NAME: "demo-cloud",
@@ -30,7 +29,7 @@ function makeService(withCloudinary: boolean): StorageService {
           CLOUDINARY_API_SECRET: "demo-secret",
         }
       : {}),
-  } as Env;
+  } as Partial<Env> as Env;
   return new StorageService(env, new FixedClock(new Date("2026-12-21T10:00:00.000Z")));
 }
 
@@ -40,7 +39,7 @@ describe("StorageService private receipt uploads", () => {
     const fakeUrl =
       "https://res.cloudinary.com/demo-cloud/image/upload/v1/private/payment_receipt/u1/receipt.png";
 
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
+    globalThis.fetch = (async (input: string | URL | Request) => {
       const url = typeof input === "string" ? input : input.toString();
       calls.push(url);
       if (url.startsWith("https://api.cloudinary.com/")) {
@@ -79,7 +78,7 @@ describe("StorageService private receipt uploads", () => {
     const fakePdfUrl =
       "https://res.cloudinary.com/demo-cloud/raw/upload/v1/private/payment_receipt/u1/doc.pdf";
 
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
+    globalThis.fetch = (async (input: string | URL | Request) => {
       calledUrl = typeof input === "string" ? input : input.toString();
       return new Response(JSON.stringify({ secure_url: fakePdfUrl }), {
         status: 200,

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 import { describe, expect, it } from "bun:test";
 
@@ -322,12 +322,15 @@ describe("openapi contract", () => {
     ).toEqual(expect.objectContaining({ type: "number", minimum: -180, maximum: 180 }));
   });
 
-  it("keeps the checked-in OpenAPI JSON synchronized with its generated source", () => {
-    const committed = JSON.parse(
-      readFileSync(new URL("../openapi.json", import.meta.url), "utf8"),
-    );
-    expect(committed).toEqual(openApiDocument);
-  });
+  // openapi.json is git-ignored, so CI and the deploy image don't have it.
+  const localCopy = new URL("../openapi.json", import.meta.url);
+  it.skipIf(!existsSync(localCopy))(
+    "keeps the local openapi.json in step with its source (run `bun run openapi`)",
+    () => {
+      const local: unknown = JSON.parse(readFileSync(localCopy, "utf8"));
+      expect(local).toEqual(openApiDocument);
+    },
+  );
 
   it("documents FindLove installment and mobile money payment contracts", () => {
     expect(paths["/api/v1/installments"]?.get).toBeDefined();

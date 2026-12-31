@@ -19,6 +19,7 @@ const plan = {
   interval: "MONTHLY",
   priceMinor: 15000n,
   currency: "RWF",
+  vatRatePercent: 0,
   durationDays: 30,
   postQuota: 10,
   features: {},
@@ -54,6 +55,7 @@ function setup(
     requestPaymentError?: Error;
     activateSubscriptionResult?: { subscription: typeof subscription; applied: boolean } | null;
     plan?: typeof plan;
+    catalogVat?: { enabled: boolean; ratePercent: number };
     reusableResult?: { subscription: typeof subscription; paymentId: string; paymentReference: string } | null;
   } = {},
 ) {
@@ -69,6 +71,8 @@ function setup(
 
   const organisations = {
     findPlan: () => Promise.resolve(options.plan ?? plan),
+    getCatalogVat: () =>
+      Promise.resolve(options.catalogVat ?? { enabled: false, ratePercent: 18 }),
     findReusablePendingSubscription: () => {
       calls.findReusablePendingSubscription += 1;
       return Promise.resolve(options.reusableResult ?? null);
@@ -231,6 +235,27 @@ describe("OrganisationsService.createSubscription — Manual/Automatic gate", ()
       },
     ]);
     expect(calls.activateSubscription).toEqual([]);
+  });
+
+  it.each([
+    ["no VAT while it is switched off", 0, false, 15000n],
+    ["the catalogue rate when it is switched on", 0, true, 17700n],
+    ["the plan's own rate ahead of the catalogue's", 10, true, 16500n],
+  ])("charges %s", async (_name, vatRatePercent, enabled, total) => {
+    const { service, calls } = setup({
+      mode: "AUTOMATIC",
+      plan: { ...plan, vatRatePercent },
+      catalogVat: { enabled, ratePercent: 18 },
+    });
+
+    await service.createSubscription("user-1", {
+      planId: plan.id,
+      paymentMethod: "MTN_MOMO",
+      phoneNumber: "0788123456",
+    });
+
+    expect(calls.createSubscription[0]).toMatchObject({ amountMinor: total });
+    expect(calls.requestPayment[0]).toMatchObject({ amountMinor: total });
   });
 
   it("rejects a free plan before ever checking the payment mode", async () => {
