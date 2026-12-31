@@ -156,12 +156,9 @@ const envSchema = z
 
     /** Evie, the support assistant. Without a key she only offers the support contacts. */
     OPENROUTER_API_KEY: optionalString,
-    ASSISTANT_MODEL: z.string().min(1).default("anthropic/claude-sonnet-5.6"),
-    /** Tried by OpenRouter when the main model is down. */
-    ASSISTANT_FALLBACK_MODEL: z
-      .string()
-      .min(1)
-      .default("anthropic/claude-haiku-5.5"),
+    ASSISTANT_MODEL: z.string().min(1).default("anthropic/claude-haiku-5.5"),
+    /** Tried by OpenRouter when the main model is down. Unset: no other model is used. */
+    ASSISTANT_FALLBACK_MODEL: optionalString,
     /** Spending cap: AI replies allowed in any 24 hours, across all users. */
     ASSISTANT_DAILY_MESSAGE_LIMIT: z.coerce.number().int().min(0).default(2000),
 

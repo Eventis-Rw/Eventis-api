@@ -54,8 +54,8 @@ For clients:
 | Variable | Default | |
 | --- | --- | --- |
 | `OPENROUTER_API_KEY` | none | Server only. Without it Evie only offers support contacts |
-| `ASSISTANT_MODEL` | `anthropic/claude-sonnet-5.6` | |
-| `ASSISTANT_FALLBACK_MODEL` | `anthropic/claude-haiku-5.5` | Used when the main model is down |
+| `ASSISTANT_MODEL` | `anthropic/claude-haiku-5.5` | |
+| `ASSISTANT_FALLBACK_MODEL` | unset | Used when the main model is down |
 | `ASSISTANT_DAILY_MESSAGE_LIMIT` | `2000` | AI replies in any 24 hours, across all users |
 
 Requests only go to zero-data-retention endpoints that support structured output. A replacement
