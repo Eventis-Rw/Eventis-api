@@ -246,6 +246,7 @@ model User {
   locationNotifications            UserLocationNotification[]
   uploads                          Upload[]
   supportReports                   SupportReport[]
+  assistantConversations           AssistantConversation[]
   accountDeletionChallenges        AccountDeletionChallenge[]
   organiserSubscriptions           OrganiserSubscription[]
   organiserApplications            OrganiserApplication[]
@@ -1625,6 +1626,58 @@ model ContactMessage {
   @@index([status, createdAt], map: "contact_messages_status_idx")
   @@index([createdAt], map: "contact_messages_created_idx")
   @@map("contact_messages")
+}
+
+enum AssistantPlatform {
+  EVENTIS
+  FINDLOVE
+
+  @@map("assistant_platform")
+}
+
+enum AssistantOutcome {
+  ANSWERED
+  UNANSWERED
+  NEEDS_SUPPORT
+  UNAVAILABLE
+
+  @@map("assistant_outcome")
+}
+
+/// A chat with Evie. No user means a signed-out visitor.
+model AssistantConversation {
+  id        String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String?           @map("user_id") @db.Uuid
+  platform  AssistantPlatform
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user      User?               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exchanges AssistantExchange[]
+
+  @@index([userId], map: "assistant_conversations_user_idx")
+  @@index([createdAt], map: "assistant_conversations_created_idx")
+  @@map("assistant_conversations")
+}
+
+/// One redacted question and its reply, with the figures needed for basic analytics.
+model AssistantExchange {
+  id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId   String           @map("conversation_id") @db.Uuid
+  question         String           @db.Text
+  answer           String           @db.Text
+  outcome          AssistantOutcome
+  model            String?          @db.VarChar(120)
+  latencyMs        Int              @map("latency_ms")
+  promptTokens     Int              @default(0) @map("prompt_tokens")
+  completionTokens Int              @default(0) @map("completion_tokens")
+  costMicros       Int              @default(0) @map("cost_micros")
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  conversation AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt], map: "assistant_exchanges_conversation_idx")
+  @@index([createdAt], map: "assistant_exchanges_created_idx")
+  @@map("assistant_exchanges")
 }
 
 enum DeletionChannel {
