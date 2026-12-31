@@ -17,6 +17,7 @@ import { EventsModule } from "./modules/events/index.js";
 import { FindLoveModule } from "./modules/findlove/index.js";
 import { IdentityModule } from "./modules/identity/index.js";
 import { LiveModule } from "./modules/live/live.module.js";
+import { MonitoringModule } from "./modules/monitoring/index.js";
 import { OrganisationsModule } from "./modules/organisations/index.js";
 import { PaymentsModule } from "./modules/payments/index.js";
 import { PlatformModule } from "./modules/platform/index.js";
@@ -42,6 +43,7 @@ import { TicketingModule } from "./modules/ticketing/index.js";
               "req.headers.authorization",
               "req.headers.cookie",
               'req.headers["idempotency-key"]',
+              'req.headers["x-telegram-bot-api-secret-token"]',
               "req.body.phone",
               "req.body.password",
               "req.body.adminPassword",
@@ -80,6 +82,7 @@ import { TicketingModule } from "./modules/ticketing/index.js";
     AssistantModule,
     AdminDashboardModule,
     TicketingModule,
+    MonitoringModule,
   ],
 })
 export class AppModule {}

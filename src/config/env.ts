@@ -238,6 +238,44 @@ const envSchema = z
 
     /** How often the subscriptions-payments automatic reconciliation sweep runs. */
     PAYMENTS_RECONCILIATION_INTERVAL_MINUTES: z.coerce.number().int().min(1).default(15),
+
+    /**
+     * Centralized Platform Monitoring & Telegram Notification System.
+     * Monitoring never blocks platform requests; Telegram alerts activate automatically
+     * once TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are provided.
+     */
+    MONITORING_ENABLED: z
+      .enum(["true", "false"])
+      .default("true")
+      .transform((value) => value === "true"),
+    TELEGRAM_BOT_TOKEN: optionalString,
+    TELEGRAM_CHAT_ID: optionalString,
+    /** Comma-separated Telegram chat IDs allowed to invoke bot commands. Defaults to TELEGRAM_CHAT_ID. */
+    TELEGRAM_ALLOWED_CHAT_IDS: optionalString,
+    /** Secret token verified via X-Telegram-Bot-Api-Secret-Token on the Telegram webhook endpoint. */
+    TELEGRAM_WEBHOOK_SECRET: optionalString,
+    /** When true, the worker polls Telegram getUpdates so bot commands work without exposing a webhook. */
+    TELEGRAM_POLLING_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
+    /** Periodic platform health & synthetic endpoint check interval (seconds). */
+    MONITORING_CHECK_INTERVAL_SECONDS: z.coerce.number().int().min(15).max(3600).default(60),
+    /** Morning daily report schedule (hour 0..23, minute 0..59) in MONITORING_TIMEZONE. */
+    MONITORING_DAILY_REPORT_HOUR: z.coerce.number().int().min(0).max(23).default(7),
+    MONITORING_DAILY_REPORT_MINUTE: z.coerce.number().int().min(0).max(59).default(0),
+    MONITORING_TIMEZONE: z.string().min(1).default("Africa/Kigali"),
+    /** Latency threshold (ms) above which an endpoint is flagged as slow. */
+    MONITORING_SLOW_RESPONSE_MS: z.coerce.number().int().min(200).max(60000).default(2500),
+    /** 5xx error-rate percentage thresholds over the rolling 5-minute window. */
+    MONITORING_ERROR_RATE_WARNING_PCT: z.coerce.number().min(0.5).max(100).default(5),
+    MONITORING_ERROR_RATE_CRITICAL_PCT: z.coerce.number().min(1).max(100).default(15),
+    /** Minimum minutes between repeat Telegram notifications for the same open incident. */
+    MONITORING_ALERT_COOLDOWN_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+    /** Retention window (days) for historical monitoring tables. */
+    MONITORING_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+    /** Optional comma-separated frontend/external URLs to monitor (e.g. https://eventis.today,https://admin.eventis.today). */
+    MONITORING_FRONTEND_URLS: optionalString,
   })
   .refine(
     (e) => !(e.FINDLOVE_AGE_AUTO_APPROVE && e.NODE_ENV === "production"),

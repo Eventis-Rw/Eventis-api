@@ -3439,3 +3439,156 @@ model LiveGiftRevenueShare {
   @@index([userId, createdAt], map: "live_gift_revenue_shares_user_created_idx")
   @@map("live_gift_revenue_shares")
 }
+
+// ---------- Centralized Platform Monitoring & Telegram Notification System ----------
+
+enum MonitoringSeverity {
+  INFO
+  WARNING
+  ERROR
+  CRITICAL
+
+  @@map("monitoring_severity")
+}
+
+enum MonitoringHealthStatus {
+  HEALTHY
+  WARNING
+  CRITICAL
+
+  @@map("monitoring_health_status")
+}
+
+enum MonitoringIncidentStatus {
+  OPEN
+  RESOLVED
+
+  @@map("monitoring_incident_status")
+}
+
+enum MonitoringCheckSource {
+  TRAFFIC
+  SYNTHETIC
+
+  @@map("monitoring_check_source")
+}
+
+enum MonitoringEventCategory {
+  API_ERROR
+  PAYMENT
+  AUTH
+  SECURITY
+  DATABASE
+  WORKER
+  SYSTEM
+  THIRD_PARTY
+  ACTIVITY
+
+  @@map("monitoring_event_category")
+}
+
+enum MonitoringReportTrigger {
+  SCHEDULED
+  MANUAL
+
+  @@map("monitoring_report_trigger")
+}
+
+model MonitoringEndpointCheck {
+  id           String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  endpointKey  String                @map("endpoint_key") @db.VarChar(180)
+  method       String                @db.VarChar(12)
+  path         String                @db.VarChar(160)
+  category     String                @db.VarChar(40)
+  source       MonitoringCheckSource @default(TRAFFIC)
+  statusCode   Int                   @map("status_code")
+  latencyMs    Int                   @map("latency_ms")
+  ok           Boolean
+  errorMessage String?               @map("error_message") @db.VarChar(500)
+  requestId    String?               @map("request_id") @db.VarChar(80)
+  checkedAt    DateTime              @default(now()) @map("checked_at") @db.Timestamptz(6)
+
+  @@index([checkedAt], map: "monitoring_endpoint_checks_checked_at_idx")
+  @@index([endpointKey, checkedAt], map: "monitoring_endpoint_checks_endpoint_checked_idx")
+  @@index([statusCode, checkedAt], map: "monitoring_endpoint_checks_status_checked_idx")
+  @@index([ok, checkedAt], map: "monitoring_endpoint_checks_ok_checked_idx")
+  @@map("monitoring_endpoint_checks")
+}
+
+model MonitoringIncident {
+  id             String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  fingerprint    String                   @db.VarChar(200)
+  service        String                   @db.VarChar(80)
+  endpoint       String?                  @db.VarChar(180)
+  severity       MonitoringSeverity
+  status         MonitoringIncidentStatus @default(OPEN)
+  title          String                   @db.VarChar(200)
+  description    String                   @db.Text
+  occurrences    Int                      @default(1)
+  firstSeenAt    DateTime                 @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  lastSeenAt     DateTime                 @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  lastNotifiedAt DateTime?                @map("last_notified_at") @db.Timestamptz(6)
+  resolvedAt     DateTime?                @map("resolved_at") @db.Timestamptz(6)
+  metadata       Json?
+
+  @@index([fingerprint, status], map: "monitoring_incidents_fingerprint_status_idx")
+  @@index([status, lastSeenAt], map: "monitoring_incidents_status_last_seen_idx")
+  @@index([severity, status], map: "monitoring_incidents_severity_status_idx")
+  @@map("monitoring_incidents")
+}
+
+model MonitoringEventLog {
+  id         String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  category   MonitoringEventCategory
+  severity   MonitoringSeverity
+  service    String                  @db.VarChar(80)
+  endpoint   String?                 @db.VarChar(180)
+  statusCode Int?                    @map("status_code")
+  message    String                  @db.Text
+  metadata   Json?
+  notified   Boolean                 @default(false)
+  createdAt  DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([createdAt], map: "monitoring_event_logs_created_at_idx")
+  @@index([category, createdAt], map: "monitoring_event_logs_category_created_idx")
+  @@index([severity, createdAt], map: "monitoring_event_logs_severity_created_idx")
+  @@map("monitoring_event_logs")
+}
+
+model MonitoringHealthSnapshot {
+  id               String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  overallStatus    MonitoringHealthStatus @map("overall_status")
+  cpuPercent       Float                  @map("cpu_percent")
+  memoryUsedMb     Int                    @map("memory_used_mb")
+  memoryTotalMb    Int                    @map("memory_total_mb")
+  memoryPercent    Float                  @map("memory_percent")
+  diskUsedGb       Float?                 @map("disk_used_gb")
+  diskTotalGb      Float?                 @map("disk_total_gb")
+  diskPercent      Float?                 @map("disk_percent")
+  dbOk             Boolean                @map("db_ok")
+  dbLatencyMs      Int                    @map("db_latency_ms")
+  redisOk          Boolean                @map("redis_ok")
+  redisLatencyMs   Int                    @map("redis_latency_ms")
+  errorRatePercent Float                  @map("error_rate_percent")
+  uptimeSeconds    Int                    @map("uptime_seconds")
+  checks           Json
+  recordedAt       DateTime               @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  @@index([recordedAt], map: "monitoring_health_snapshots_recorded_at_idx")
+  @@map("monitoring_health_snapshots")
+}
+
+model MonitoringDailyReport {
+  id             String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reportDate     String                  @map("report_date") @db.VarChar(16)
+  overallStatus  MonitoringHealthStatus  @map("overall_status")
+  summaryText    String                  @map("summary_text") @db.Text
+  metrics        Json
+  sentToTelegram Boolean                 @default(false) @map("sent_to_telegram")
+  trigger        MonitoringReportTrigger @default(SCHEDULED)
+  createdAt      DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([reportDate, trigger], map: "monitoring_daily_reports_date_trigger_idx")
+  @@index([createdAt], map: "monitoring_daily_reports_created_at_idx")
+  @@map("monitoring_daily_reports")
+}
