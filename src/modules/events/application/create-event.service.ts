@@ -10,6 +10,8 @@ import { OrganisationsService } from "../../organisations/index.js";
 import { createEvent, type EventStatus } from "../domain/event.js";
 import { EventRepository } from "../infrastructure/event.repository.js";
 
+import { EventPublishNotificationService } from "./event-publish-notification.service.js";
+
 export interface CreateEventCoverFile {
   filename: string;
   mimetype: string;
@@ -52,6 +54,7 @@ export class CreateEventService {
     private readonly storage: StorageService,
     private readonly clock: Clock,
     private readonly organisations: OrganisationsService,
+    private readonly publishNotifications: EventPublishNotificationService,
   ) {}
 
   async execute(input: CreateEventInput) {
@@ -113,9 +116,15 @@ export class CreateEventService {
           coverImage: key,
         });
         persistedCover = true;
+        if (updated.status === "published") {
+          void this.publishNotifications.notifyEventPublished(updated);
+        }
         return updated;
       }
 
+      if (created.status === "published") {
+        void this.publishNotifications.notifyEventPublished(created);
+      }
       return created;
     } catch (error) {
       if (uploadedCover && !persistedCover) {

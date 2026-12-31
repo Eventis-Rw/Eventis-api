@@ -14,6 +14,7 @@ import { CreateEventService } from "./application/create-event.service.js";
 import { DeleteEventService } from "./application/delete-event.service.js";
 import { EventChangeRegistry } from "./application/event-change.registry.js";
 import { EventPresentationService } from "./application/event-presentation.service.js";
+import { EventPublishNotificationService } from "./application/event-publish-notification.service.js";
 import { GetEventService } from "./application/get-event.service.js";
 import { ListEventsService } from "./application/list-events.service.js";
 import { ShareEventService } from "./application/share-event.service.js";
@@ -35,6 +36,7 @@ import { StatusRepository } from "./infrastructure/status.repository.js";
     DeleteEventService,
     EventChangeRegistry,
     EventPresentationService,
+    EventPublishNotificationService,
     ListEventsService,
     ShareEventService,
     StatusesService,

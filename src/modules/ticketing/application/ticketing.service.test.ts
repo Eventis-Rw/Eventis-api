@@ -6,7 +6,6 @@ import { describe, expect, it } from "bun:test";
 import { FixedClock } from "../../../common/clock.js";
 import { AppError } from "../../../common/errors/app-error.js";
 import type { Env } from "../../../config/env.js";
-import type { ExpoPushService, PushMessage } from "../../../infrastructure/push/expo-push.service.js";
 import { EventChangeRegistry, type Event } from "../../events/index.js";
 import {
   PaymentCompletionRegistry,
@@ -87,10 +86,13 @@ class InMemoryTicketingRepo {
   orders = new Map<string, TicketOrder>();
   passes = new Map<string, TicketPass>();
   notificationKeys = new Set<string>();
-  pushTokens = new Map<string, string[]>([
-    [BUYER_1, ["ExponentPushToken[buyer-1-device]"]],
-    [BUYER_2, ["ExponentPushToken[buyer-2-device]"]],
-  ]);
+  recordedNotifications: Array<{
+    userId: string;
+    type: string;
+    title: string;
+    body: string;
+    dedupeKey: string;
+  }> = [];
 
   constructor() {
     this.events.set(PAID_EVENT_ID, {
@@ -603,14 +605,23 @@ class InMemoryTicketingRepo {
     }
     return holders;
   }
-  async recordEventNotificationAndFetchTokens(input: {
+  async recordEventNotification(input: {
     userId: string;
+    type: string;
+    title: string;
+    body: string;
     dedupeKey: string;
-  }): Promise<string[]> {
+  }): Promise<void> {
     const key = `${input.userId}:${input.dedupeKey}`;
-    if (this.notificationKeys.has(key)) return [];
+    if (this.notificationKeys.has(key)) return;
     this.notificationKeys.add(key);
-    return this.pushTokens.get(input.userId) ?? [];
+    this.recordedNotifications.push({
+      userId: input.userId,
+      type: input.type,
+      title: input.title,
+      body: input.body,
+      dedupeKey: input.dedupeKey,
+    });
   }
   async getUserAttendanceStats(userId: string) {
     const attended = new Set<string>();
@@ -784,16 +795,8 @@ describe("2D/3D ticketing application services", () => {
       },
     } as unknown as TicketEmailService;
 
-    const sentPushes: PushMessage[] = [];
-    const expoPush = {
-      send: async (messages: PushMessage[]) => {
-        sentPushes.push(...messages);
-      },
-    } as unknown as ExpoPushService;
-
     const notifications = new TicketNotificationService(
       repo as unknown as TicketingRepository,
-      expoPush,
     );
     const eventChanges = new EventChangeRegistry();
 
@@ -831,7 +834,6 @@ describe("2D/3D ticketing application services", () => {
       paymentIntents,
       initiatedCollections,
       sentEmails,
-      sentPushes,
       venueService,
       holdService,
       checkoutService,
@@ -1198,7 +1200,7 @@ describe("2D/3D ticketing application services", () => {
   });
 
   it("enforces HTTP 409 Conflict with checked_in_at on duplicate manual check-in and supports undo toggle", async () => {
-    const { checkoutService, checkInService, sentPushes } = setup();
+    const { repo, checkoutService, checkInService } = setup();
 
     const rsvp = await checkoutService.checkout({
       userId: BUYER_1,
@@ -1208,9 +1210,12 @@ describe("2D/3D ticketing application services", () => {
       deliveryEmail: "pacific@eventis.rw",
     });
 
-    // Confirmation also fires an Expo push notification to buyer's device.
-    expect(sentPushes).toHaveLength(1);
-    expect(sentPushes[0]?.to).toBe("ExponentPushToken[buyer-1-device]");
+    // Confirmation records exactly one Notification row; the (untested here)
+    // notification_push Postgres trigger is the single path that turns it
+    // into a real push — the service must never also push directly.
+    expect(repo.recordedNotifications).toHaveLength(1);
+    expect(repo.recordedNotifications[0]?.userId).toBe(BUYER_1);
+    expect(repo.recordedNotifications[0]?.type).toBe("ticket_confirmed");
 
     const passId = rsvp.passes[0]!.id;
 
@@ -1247,7 +1252,7 @@ describe("2D/3D ticketing application services", () => {
   });
 
   it("emails and pushes all active ticket holders when an event schedule, venue, or status changes", async () => {
-    const { eventChanges, checkoutService, sentEmails, sentPushes } = setup();
+    const { repo, eventChanges, checkoutService, sentEmails } = setup();
 
     await checkoutService.checkout({
       userId: BUYER_1,
@@ -1258,7 +1263,7 @@ describe("2D/3D ticketing application services", () => {
     });
 
     sentEmails.length = 0;
-    sentPushes.length = 0;
+    repo.recordedNotifications.length = 0;
 
     const baseEvent: Event = {
       eventId: FREE_EVENT_ID,
@@ -1300,7 +1305,7 @@ describe("2D/3D ticketing application services", () => {
       updated: { ...baseEvent, description: "Updated copy" },
     });
     expect(sentEmails).toHaveLength(0);
-    expect(sentPushes).toHaveLength(0);
+    expect(repo.recordedNotifications).toHaveLength(0);
 
     // Venue + start time + status change MUST email and push active ticket holders.
     await eventChanges.dispatchUpdated({
@@ -1317,8 +1322,8 @@ describe("2D/3D ticketing application services", () => {
     expect(sentEmails).toEqual([
       { kind: "event_updated", to: "pacific@eventis.rw", changes: 3 },
     ]);
-    expect(sentPushes).toHaveLength(1);
-    expect(sentPushes[0]?.title).toContain("Event paused");
+    expect(repo.recordedNotifications).toHaveLength(1);
+    expect(repo.recordedNotifications[0]?.title).toContain("Event paused");
   });
 
   it("computes user attended, checked-in, and hosted event counts for profile cards", async () => {

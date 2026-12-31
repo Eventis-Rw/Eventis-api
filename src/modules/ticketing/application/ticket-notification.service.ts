@@ -1,6 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
 
-import { ExpoPushService } from "../../../infrastructure/push/expo-push.service.js";
 import type {
   EventMaterialChange,
   TicketOrder,
@@ -12,17 +11,16 @@ import {
 } from "../infrastructure/ticketing.repository.js";
 
 /**
- * Best-effort in-app + Expo push notification dispatcher for ticketing lifecycle
- * events (pass confirmation and event schedule/venue/status changes).
+ * Best-effort in-app notification dispatcher for ticketing lifecycle events
+ * (pass confirmation and event schedule/venue/status changes). Only records
+ * the Notification row — the `notification_push` Postgres trigger fans that
+ * out to every device as a real push, so this must never also push directly.
  */
 @Injectable()
 export class TicketNotificationService {
   private readonly logger = new Logger(TicketNotificationService.name);
 
-  constructor(
-    private readonly repo: TicketingRepository,
-    private readonly expoPush: ExpoPushService,
-  ) {}
+  constructor(private readonly repo: TicketingRepository) {}
 
   async notifyOrderConfirmed(input: {
     order: TicketOrder;
@@ -38,7 +36,7 @@ export class TicketNotificationService {
         : `Your QR pass${tablePart} is ready in your Tickets tab.`;
 
     try {
-      const tokens = await this.repo.recordEventNotificationAndFetchTokens({
+      await this.repo.recordEventNotification({
         userId: input.order.userId,
         type: "ticket_confirmed",
         title,
@@ -53,22 +51,6 @@ export class TicketNotificationService {
         },
         dedupeKey: `ticket-confirmed:${input.order.id}`,
       });
-
-      if (tokens.length > 0) {
-        await this.expoPush.send(
-          tokens.map((to) => ({
-            to,
-            title,
-            body,
-            data: {
-              type: "ticket_confirmed",
-              eventId: input.event.eventId,
-              orderId: input.order.id,
-              passId: input.passes[0]?.id ?? null,
-            },
-          })),
-        );
-      }
     } catch (err) {
       this.logger.warn(
         { err, orderId: input.order.id },
@@ -101,7 +83,7 @@ export class TicketNotificationService {
     const body = `Heads up! ${summary}`;
 
     try {
-      const tokens = await this.repo.recordEventNotificationAndFetchTokens({
+      await this.repo.recordEventNotification({
         userId: input.userId,
         type: "event_updated",
         title,
@@ -114,20 +96,6 @@ export class TicketNotificationService {
         },
         dedupeKey: `event-updated:${input.eventId}:${input.revisionKey}:${input.userId}`,
       });
-
-      if (tokens.length > 0) {
-        await this.expoPush.send(
-          tokens.map((to) => ({
-            to,
-            title,
-            body,
-            data: {
-              type: "event_updated",
-              eventId: input.eventId,
-            },
-          })),
-        );
-      }
     } catch (err) {
       this.logger.warn(
         { err, eventId: input.eventId, userId: input.userId },

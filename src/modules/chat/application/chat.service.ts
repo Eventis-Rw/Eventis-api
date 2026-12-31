@@ -2099,7 +2099,41 @@ export class ChatService {
       "chat:call:updated",
       { ...toCallResponse(updated), service: conversation.service },
     );
+    if (status === "MISSED") {
+      void this.notifyMissedCall(userId, call.callerId, callId, call.conversationId);
+    }
     return toCallResponse(updated);
+  }
+
+  /**
+   * Best-effort missed-call notification for the person who missed it (the
+   * only one allowed to make this transition — see canAnswer above). Lets a
+   * call declined or timed out from the lock screen, with the app otherwise
+   * backgrounded, still leave a push + in-app notification to call back.
+   */
+  private async notifyMissedCall(
+    userId: string,
+    callerId: string,
+    callId: string,
+    conversationId: string,
+  ): Promise<void> {
+    try {
+      const [caller] = await this.users.byIds([callerId]);
+      const callerName =
+        caller?.displayName ||
+        [caller?.firstName, caller?.lastName].filter(Boolean).join(" ") ||
+        "Someone";
+      await this.chat.createMissedCallNotification({
+        userId,
+        callId,
+        conversationId,
+        title: "Missed call",
+        body: `You missed a call from ${callerName}`,
+        data: { type: "missed_call", callId, conversationId },
+      });
+    } catch {
+      // Best-effort; a notification failure must never surface to the caller.
+    }
   }
 
   async listCalls(

@@ -792,6 +792,35 @@ export class ChatRepository {
     });
   }
 
+  /**
+   * Persists an in-app "missed call" Notification for the person who missed
+   * it, deduped per call so a retried/duplicate transition never double-queues
+   * a push (the `notification_push` trigger fans this out to their devices).
+   */
+  async createMissedCallNotification(input: {
+    userId: string;
+    callId: string;
+    conversationId: string;
+    title: string;
+    body: string;
+    data: Prisma.InputJsonValue;
+  }): Promise<void> {
+    await this.prisma.notification.createMany({
+      data: [
+        {
+          userId: input.userId,
+          category: "ACTIVITY" as const,
+          type: "CALL_MISSED",
+          title: input.title,
+          body: input.body,
+          data: input.data,
+          dedupeKey: `missed-call:${input.callId}`,
+        },
+      ],
+      skipDuplicates: true,
+    });
+  }
+
   async listContactAliases(ownerId: string) {
     return this.prisma.contactAlias.findMany({
       where: { ownerId },
